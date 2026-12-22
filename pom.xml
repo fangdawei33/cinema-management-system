@@ -3,7 +3,13 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>cn.edu</groupId><artifactId>cinema-course</artifactId><version>1.0.0</version>
   <properties><maven.compiler.release>17</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
-  <dependencies><dependency><groupId>com.microsoft.sqlserver</groupId><artifactId>mssql-jdbc</artifactId><version>13.4.0.jre11</version></dependency></dependencies>
+  <dependencies><dependency><groupId>com.microsoft.sqlserver</groupId><artifactId>mssql-jdbc</artifactId><version>13.4.0.jre11</version></dependency>
+    <dependency>
+      <groupId>com.kingbase</groupId><artifactId>kingbase8</artifactId><version>9.0.0</version>
+      <scope>system</scope><systemPath>${project.basedir}/lib/kingbase8-9.0.0.jar</systemPath>
+    </dependency>
+    <dependency><groupId>com.formdev</groupId><artifactId>flatlaf</artifactId><version>3.6.1</version></dependency>
+  </dependencies>
   <build><plugins>
     <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
     <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-jar-plugin</artifactId><version>3.4.2</version><configuration><archive><manifest><mainClass>cn.edu.cinema.App</mainClass></manifest></archive></configuration></plugin>

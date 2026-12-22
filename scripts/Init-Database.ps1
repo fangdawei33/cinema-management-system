@@ -9,4 +9,4 @@ foreach ($file in @('001_schema.sql','002_procedures.sql','003_seed.sql')) {
     sqlcmd -S $Server -E -C -b -f 65001 -i (Join-Path 'database' $file)
     if ($LASTEXITCODE -ne 0) { throw "Database script failed: $file. Do not rerun initialization; inspect the failure." }
 }
-Write-Host 'CinemaCourseDB initialized. Demo accounts: admin / cashier; password: Cinema@2026'
+Write-Host 'CinemaCourseDB initialized. Demo accounts: admin / viewer; password: Cinema@2026'

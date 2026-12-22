@@ -21,7 +21,7 @@ public final class RegisterDialog extends JDialog {
   private boolean busy;
 
   public RegisterDialog(JFrame owner, Consumer<CinemaService> onSuccess) {
-    super(owner, "注册普通用户", true);
+    super(owner, "用户注册", true);
     this.onSuccess = onSuccess;
     setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
     addWindowListener(
@@ -31,24 +31,37 @@ public final class RegisterDialog extends JDialog {
             if (!busy) dispose();
           }
         });
-    JPanel panel = Ui.card(new BorderLayout(0, 18));
+    CustomerView.titleBar(this);
+    JPanel panel = new JPanel(new BorderLayout(0, 18));
+    panel.setBackground(CustomerView.BG);
+    for (JTextField input : new JTextField[] {username, displayName, password, confirmation})
+      CustomerView.field(input);
+    CustomerView.style(submit, true);
+    CustomerView.style(cancel, false);
     panel.setBorder(new EmptyBorder(28, 32, 26, 32));
     JPanel header = Ui.panel(new GridLayout(2, 1, 0, 10));
-    header.add(Ui.heading("创建你的购票账号"));
-    header.add(Ui.label("注册后即可选座购票，查看与退还自己的订单。", 13, Ui.MUTED));
+    header.add(Ui.bold("创建你的购票账号", 24, CustomerView.INK));
+    header.add(Ui.label("注册后即可选座购票，查看订单或办理退票。", 13, CustomerView.MUTED));
     panel.add(header, BorderLayout.NORTH);
+    username.putClientProperty("JTextField.placeholderText", "设置登录账号");
+    displayName.putClientProperty("JTextField.placeholderText", "你的姓名");
+    confirmation.putClientProperty("JTextField.placeholderText", "再次输入密码");
     password.setMargin(new Insets(6, 8, 6, 8));
     confirmation.setMargin(new Insets(6, 8, 6, 8));
-    panel.add(
+    JPanel form =
         Ui.form(
             "登录账号", username,
-            "账号规则", Ui.label("3–30 位英文字母、数字或下划线", 12, Ui.MUTED),
-            "显示姓名", displayName,
-            "姓名规则", Ui.label("1–50 个字符，用于订单展示", 12, Ui.MUTED),
+            "", Ui.label("3–30 位英文字母、数字或下划线", 12, CustomerView.MUTED),
+            "姓名", displayName,
+            "", Ui.label("1–50 个字符，用于订单展示", 12, CustomerView.MUTED),
             "设置密码", password,
-            "密码长度", Ui.label("10–128 位，请勿使用他处重要账号的密码", 12, Ui.MUTED),
-            "确认密码", confirmation),
-        BorderLayout.CENTER);
+            "", Ui.label("10–128 位，请勿使用他处重要账号的密码", 12, CustomerView.MUTED),
+            "确认密码", confirmation);
+    for (Component c : form.getComponents())
+      if (c instanceof JLabel l
+          && !l.getText().isEmpty()
+          && !CustomerView.MUTED.equals(l.getForeground())) l.setForeground(CustomerView.INK);
+    panel.add(form);
     JPanel actions = Ui.panel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
     actions.add(cancel);
     actions.add(submit);
@@ -68,7 +81,7 @@ public final class RegisterDialog extends JDialog {
     char[] repeated = confirmation.getPassword();
     String problem = null;
     if (!name.matches("[A-Za-z0-9_]{3,30}")) problem = "账号应为 3–30 位英文字母、数字或下划线。";
-    else if (display.isEmpty() || display.length() > 50) problem = "显示姓名应为 1–50 个字符。";
+    else if (display.isEmpty() || display.length() > 50) problem = "姓名应为 1–50 个字符。";
     else if (secret.length < 10 || secret.length > 128) problem = "密码长度应为 10–128 位。";
     else if (!Arrays.equals(secret, repeated)) problem = "两次输入的密码不一致。";
     Arrays.fill(repeated, '\0');

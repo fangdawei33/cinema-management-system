@@ -27,8 +27,12 @@ BEGIN TRY
     END;
     CLOSE checks;
     DEALLOCATE checks;
+    UPDATE dbo.AppUsers SET Username=N'viewer',DisplayName=N'演示用户',Role='CUSTOMER'
+        WHERE Role='CASHIER' AND Username=N'cashier'
+        AND NOT EXISTS(SELECT 1 FROM dbo.AppUsers WHERE Username=N'viewer');
+    UPDATE dbo.AppUsers SET Role='CUSTOMER',Active=0 WHERE Role='CASHIER';
     ALTER TABLE dbo.AppUsers WITH CHECK ADD CONSTRAINT CK_AppUsers_Role
-        CHECK (Role IN ('ADMIN','CASHIER','CUSTOMER'));
+        CHECK (Role IN ('ADMIN','CUSTOMER'));
     IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.Orders') AND name=N'IX_Orders_UserCreated')
         CREATE INDEX IX_Orders_UserCreated ON dbo.Orders(UserId,CreatedAt) INCLUDE(ShowId,Status,TotalAmount);
     COMMIT;

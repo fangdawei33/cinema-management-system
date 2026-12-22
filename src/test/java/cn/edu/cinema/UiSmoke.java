@@ -72,31 +72,21 @@ public final class UiSmoke {
       idle();
       SwingUtilities.invokeAndWait(() -> {
         try {
-          Object grid = field(frame, "showGrid");
-          JTable table = (JTable) field(grid, "table");
-          if (table.getRowCount() == 0) throw new AssertionError("Expected future demo shows");
-          table.setRowSelectionInterval(0, 0);
+          if (!((java.util.Map<?, ?>) field(frame, "navButtons"))
+              .keySet()
+              .equals(java.util.Set.of("admin", "user", "orders", "stats", "logs")))
+            throw new AssertionError("Unexpected administrator navigation");
+          JTable halls = (JTable) field(field(frame, "hallGrid"), "table");
+          if (halls.getColumnCount() != 3 || !"总座位数".equals(halls.getColumnName(2)))
+            throw new AssertionError("Unexpected hall columns");
+          JTable movies = (JTable) field(field(frame, "movieGrid"), "table");
+          if (movies.getColumnCount() != 3) throw new AssertionError("Unexpected film columns");
+          if (field(frame, "booking") != null) throw new AssertionError("Admin booking screen");
         } catch (Exception e) {
           throw new RuntimeException(e);
         }
       });
-      idle();
-      SwingUtilities.invokeAndWait(() -> {
-        try {
-          JPanel seats = (JPanel) field(frame, "seatGrid");
-          int count = 0;
-          for (Component c : seats.getComponents())
-            if (c instanceof JToggleButton b && b.isEnabled()) {
-              b.doClick();
-              if (++count == 2) break;
-            }
-          if (count != 2) throw new AssertionError("Expected two available seats");
-        } catch (Exception e) {
-          throw new RuntimeException(e);
-        }
-      });
-      snapshot(frame, "ticketing");
-      for (String page : new String[] {"orders", "stats", "admin", "logs"}) {
+      for (String page : new String[] {"admin", "orders", "stats", "logs", "user"}) {
         SwingUtilities.invokeAndWait(() -> {
           try {
             Method m = MainFrame.class.getDeclaredMethod("navigate", String.class);
@@ -109,7 +99,9 @@ public final class UiSmoke {
         idle();
         snapshot(frame, page);
       }
-      System.out.println("PASS real application-account login and 6 Swing view captures");
+      if (((JTable) field(field(frame, "userGrid"), "table")).getRowCount() < 1)
+        throw new AssertionError("Expected customer accounts");
+      System.out.println("PASS administrator navigation, account list and pages");
     } finally {
       SwingUtilities.invokeAndWait(() -> {
         for (Window w : Window.getWindows()) w.dispose();

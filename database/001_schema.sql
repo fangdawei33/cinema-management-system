@@ -18,14 +18,13 @@ CREATE TABLE dbo.AppUsers (
     Username nvarchar(50) NOT NULL UNIQUE,
     PasswordHash nvarchar(256) NOT NULL,
     DisplayName nvarchar(50) NOT NULL,
-    Role varchar(10) NOT NULL CONSTRAINT CK_AppUsers_Role CHECK (Role IN ('ADMIN','CASHIER','CUSTOMER')),
+    Role varchar(10) NOT NULL CONSTRAINT CK_AppUsers_Role CHECK (Role IN ('ADMIN','CUSTOMER')),
     Active bit NOT NULL CONSTRAINT DF_AppUsers_Active DEFAULT 1
 );
 CREATE TABLE dbo.Movies (
     Id int IDENTITY PRIMARY KEY,
     Title nvarchar(100) NOT NULL CHECK (LEN(LTRIM(RTRIM(Title))) > 0),
-    DurationMinutes int NOT NULL CHECK (DurationMinutes BETWEEN 1 AND 600),
-    Active bit NOT NULL CONSTRAINT DF_Movies_Active DEFAULT 1
+    DurationMinutes int NOT NULL CHECK (DurationMinutes BETWEEN 1 AND 600)
 );
 CREATE TABLE dbo.Halls (
     Id int IDENTITY PRIMARY KEY,
@@ -34,12 +33,12 @@ CREATE TABLE dbo.Halls (
     ColCount int NOT NULL CHECK (ColCount BETWEEN 1 AND 30)
 );
 CREATE TABLE dbo.Seats (
-    Id int IDENTITY PRIMARY KEY,
+    Id int IDENTITY NOT NULL CONSTRAINT UQ_Seats_Id UNIQUE,
     HallId int NOT NULL REFERENCES dbo.Halls(Id),
     RowNo int NOT NULL CHECK (RowNo BETWEEN 1 AND 20),
     ColNo int NOT NULL CHECK (ColNo BETWEEN 1 AND 30),
     Active bit NOT NULL CONSTRAINT DF_Seats_Active DEFAULT 1,
-    CONSTRAINT UQ_Seats_Position UNIQUE(HallId, RowNo, ColNo),
+    CONSTRAINT PK_Seats_Position PRIMARY KEY(HallId, RowNo, ColNo),
     CONSTRAINT UQ_Seats_Hall UNIQUE(Id, HallId)
 );
 CREATE TABLE dbo.Shows (

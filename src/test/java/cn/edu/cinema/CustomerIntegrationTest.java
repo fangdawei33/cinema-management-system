@@ -3,13 +3,9 @@ package cn.edu.cinema;
 import cn.edu.cinema.service.CinemaService;
 import cn.edu.cinema.service.Database;
 import cn.edu.cinema.service.Passwords;
-import java.io.Reader;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -21,7 +17,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -75,30 +70,20 @@ public final class CustomerIntegrationTest {
   }
 
   private static boolean duplicateUsername(Exception exception) {
-    return exception instanceof SQLException sql && sql.getErrorCode() == 51102;
+    return exception instanceof SQLException sql && Database.errorCode(sql) == 51102;
   }
 
   private static boolean deniedOrder(Exception exception) {
-    return exception instanceof SQLException sql && sql.getErrorCode() == 51031;
+    return exception instanceof SQLException sql && Database.errorCode(sql) == 51031;
   }
 
   private static Connection ownerConnection() throws Exception {
-    Properties properties = new Properties();
-    try (Reader reader =
-        Files.newBufferedReader(Path.of(".tools/test.properties"), StandardCharsets.UTF_8)) {
-      properties.load(reader);
-    }
-    Properties credentials = new Properties();
-    credentials.setProperty("user", properties.getProperty("db.user"));
-    credentials.setProperty("password", properties.getProperty("db.password"));
-    credentials.setProperty("loginTimeout", "8");
-    credentials.setProperty("socketTimeout", "20000");
-    return DriverManager.getConnection(properties.getProperty("db.url"), credentials);
+    return Database.open(Path.of(".tools/test.properties"));
   }
 
   private static Object scalar(String sql, Object... values) throws Exception {
     try (Connection connection = ownerConnection();
-        PreparedStatement statement = connection.prepareStatement(sql)) {
+        PreparedStatement statement = Database.prepare(connection, sql)) {
       bind(statement, values);
       try (ResultSet result = statement.executeQuery()) {
         if (!result.next()) throw new AssertionError("Expected a scalar result");
@@ -109,7 +94,7 @@ public final class CustomerIntegrationTest {
 
   private static void executeOwner(String sql, Object... values) throws Exception {
     try (Connection connection = ownerConnection();
-        PreparedStatement statement = connection.prepareStatement(sql)) {
+        PreparedStatement statement = Database.prepare(connection, sql)) {
       bind(statement, values);
       statement.executeUpdate();
     }
@@ -117,7 +102,7 @@ public final class CustomerIntegrationTest {
 
   private static void executeApp(String sql, Object... values) throws Exception {
     try (Connection connection = Database.open();
-        PreparedStatement statement = connection.prepareStatement(sql)) {
+        PreparedStatement statement = Database.prepare(connection, sql)) {
       bind(statement, values);
       statement.execute();
     }
@@ -149,7 +134,7 @@ public final class CustomerIntegrationTest {
     fixtureUsernames.add(usernameRace);
     try {
       CinemaService admin = CinemaService.login("admin", "Cinema@2026".toCharArray());
-      CinemaService cashier = CinemaService.login("cashier", "Cinema@2026".toCharArray());
+      CinemaService viewer = CinemaService.login("viewer", "Cinema@2026".toCharArray());
       rejects(
           "reject invalid registration username",
           e -> e instanceof IllegalArgumentException,
@@ -174,9 +159,7 @@ public final class CustomerIntegrationTest {
       CinemaService customerA = CinemaService.register(usernameA, "测试观众甲", password.toCharArray());
       CinemaService customerB = CinemaService.register(usernameB, "测试观众乙", password.toCharArray());
       check(
-          customerA.user().isCustomer()
-              && !customerA.user().isStaff()
-              && !customerA.user().isAdmin(),
+          customerA.user().isCustomer() && !customerA.user().isAdmin(),
           "registration only creates CUSTOMER role");
       check(
           customerB.user().id() != customerA.user().id(),
@@ -216,13 +199,13 @@ public final class CustomerIntegrationTest {
           CinemaService.login(usernameA, newPassword.toCharArray()).user().isCustomer(),
           "changed customer password permits login");
 
-      admin.saveMovie(null, tag, 90, true);
+      admin.saveMovie(null, tag, 90);
       int movieId = number(scalar("SELECT Id FROM dbo.Movies WHERE Title=?", tag));
       fixtureMovieIds.add(movieId);
-      admin.saveMovie(null, tag + "-inactive", 90, false);
-      int inactiveMovie =
-          number(scalar("SELECT Id FROM dbo.Movies WHERE Title=?", tag + "-inactive"));
-      fixtureMovieIds.add(inactiveMovie);
+      admin.saveMovie(null, tag + "-unscheduled", 90);
+      int unscheduledMovie =
+          number(scalar("SELECT Id FROM dbo.Movies WHERE Title=?", tag + "-unscheduled"));
+      fixtureMovieIds.add(unscheduledMovie);
       admin.saveHall(null, tag, 2, 3);
       hallId = number(scalar("SELECT Id FROM dbo.Halls WHERE Name=?", tag));
       LocalDateTime future =
@@ -232,6 +215,9 @@ public final class CustomerIntegrationTest {
               .withHour(10);
       LocalDate today =
           ((Timestamp) scalar("SELECT SYSDATETIME()")).toLocalDateTime().toLocalDate();
+      check(
+          customerA.table("catalog").stream().noneMatch(r -> number(r.get("movieId")) == movieId),
+          "unscheduled film is absent from public catalog");
       admin.saveShow(null, movieId, hallId, future, new BigDecimal("30.00"), 15);
       int showId =
           number(
@@ -239,6 +225,10 @@ public final class CustomerIntegrationTest {
                   "SELECT Id FROM dbo.Shows WHERE HallId=? AND StartTime=?",
                   hallId,
                   Timestamp.valueOf(future)));
+      check(
+          customerA.table("catalog").stream()
+              .anyMatch(r -> number(r.get("id")) == showId && "SOON".equals(r.get("phase"))),
+          "future premiere is listed for presale");
       admin.saveShow(null, movieId, hallId, future.plusHours(4), new BigDecimal("30.00"), 15);
       int pastShow =
           number(
@@ -259,14 +249,24 @@ public final class CustomerIntegrationTest {
 
       check(
           customerA.table("movies").stream().anyMatch(row -> number(row.get("id")) == movieId)
-              && customerA.table("movies").stream()
-                  .noneMatch(row -> number(row.get("id")) == inactiveMovie),
-          "customer movie browsing omits inactive movies");
+              && customerA.table("catalog").stream()
+                  .noneMatch(row -> number(row.get("movieId")) == unscheduledMovie),
+          "catalog omits films with no schedule");
       check(
           customerA.table("shows").stream().anyMatch(row -> number(row.get("id")) == showId)
               && customerA.table("shows").stream()
                   .noneMatch(row -> number(row.get("id")) == pastShow),
           "customer show browsing omits past shows");
+      var current =
+          customerA.table("catalog").stream()
+              .filter(r -> number(r.get("movieId")) == movieId)
+              .toList();
+      check(
+          current.size() == 1
+              && "NOW".equals(current.get(0).get("phase"))
+              && number(current.get(0).get("id")) == showId,
+          "film with past and future shows is showing, with future sessions only");
+      check(customerA.table("showSeats", pastShow).isEmpty(), "past seat map cannot be loaded");
       check(customerA.table("showSeats", showId).size() == 6, "customer can load seat map");
       rejects(
           "customer cannot view business statistics",
@@ -287,7 +287,7 @@ public final class CustomerIntegrationTest {
       rejects(
           "customer cannot create movies",
           e -> e instanceof SecurityException,
-          () -> customerA.saveMovie(null, tag + "-forbidden", 90, true));
+          () -> customerA.saveMovie(null, tag + "-forbidden", 90));
       rejects(
           "customer cannot create shows",
           e -> e instanceof SecurityException,
@@ -295,9 +295,74 @@ public final class CustomerIntegrationTest {
               customerA.saveShow(
                   null, movieId, hallId, future.plusDays(1), new BigDecimal("30"), 15));
 
+      rejects(
+          "customer cannot view daily revenue",
+          e -> e instanceof SecurityException,
+          () -> customerA.table("daily", today, today.plusDays(7)));
+      var day = future.toLocalDate();
+      var matches = admin.table("users", usernameA);
+      check(
+          matches.size() == 1
+              && number(matches.get(0).get("id")) == customerA.user().id()
+              && !matches.get(0).containsKey("PasswordHash"),
+          "admin searches customer accounts");
+      check(
+          admin.table("users").stream().noneMatch(r -> number(r.get("id")) == admin.user().id()),
+          "account management excludes administrators");
+      rejects(
+          "customer cannot browse user list",
+          e -> e instanceof SecurityException,
+          () -> customerA.table("users"));
+      rejects(
+          "customer cannot disable accounts",
+          e -> e instanceof SecurityException,
+          () -> customerA.setUserActive(customerB.user().id(), false));
+      rejects(
+          "procedure blocks customer account management",
+          e -> e instanceof SQLException sql && Database.errorCode(sql) == 51001,
+          () ->
+              executeApp(
+                  "EXEC dbo.usp_SetUserActive ?,?,?",
+                  customerA.user().id(),
+                  customerB.user().id(),
+                  0));
+      rejects(
+          "administrator account cannot be disabled here",
+          e -> e instanceof SQLException sql && Database.errorCode(sql) == 51103,
+          () -> admin.setUserActive(admin.user().id(), false));
+      rejects(
+          "admin cannot buy tickets",
+          e -> e instanceof SecurityException,
+          () -> admin.sell(showId, List.of(seat1)));
+      rejects(
+          "procedure independently prevents admin purchases",
+          e -> e instanceof SQLException sql && Database.errorCode(sql) == 51001,
+          () ->
+              executeApp(
+                  "EXEC dbo.usp_SellTickets ?,?,?",
+                  admin.user().id(),
+                  showId,
+                  String.valueOf(seat1)));
+      admin.setUserActive(customerB.user().id(), false);
+      rejects(
+          "disabled user cannot sign in",
+          e -> e instanceof IllegalArgumentException,
+          () -> CinemaService.login(usernameB, password.toCharArray()));
+      rejects(
+          "existing session blocked after account is disabled",
+          e -> e instanceof SecurityException,
+          () -> customerB.sell(showId, List.of(seat1)));
+      admin.setUserActive(customerB.user().id(), true);
+      check(
+          CinemaService.login(usernameB, password.toCharArray()).user().isCustomer(),
+          "reactivated user can sign in");
+      BigDecimal initial = dailyRevenue(admin, day);
       long orderA = customerA.sell(showId, List.of(seat1, seat2));
+      check(
+          dailyRevenue(admin, day).subtract(initial).compareTo(new BigDecimal("60")) == 0,
+          "show-date revenue includes both tickets");
       long orderB = customerB.sell(showId, List.of(seat3));
-      long staffOrder = cashier.sell(showId, List.of(seat4));
+      long viewerOrder = viewer.sell(showId, List.of(seat4));
       check(
           number(scalar("SELECT UserId FROM dbo.Orders WHERE Id=?", orderA))
               == customerA.user().id(),
@@ -310,10 +375,10 @@ public final class CustomerIntegrationTest {
       check(orderIds(customerA, today).equals(Set.of(orderA)), "customer A sees only own order");
       check(
           orderIds(customerB, today).equals(Set.of(orderB)),
-          "customer B cannot see customer A or staff orders");
+          "customer B cannot see other users’ orders");
       check(
-          orderIds(cashier, today).containsAll(Set.of(orderA, orderB, staffOrder)),
-          "staff still sees customer and counter orders");
+          orderIds(admin, today).containsAll(Set.of(orderA, orderB, viewerOrder)),
+          "administrator sees all orders");
       rejects(
           "customer cannot refund another customer's order",
           CustomerIntegrationTest::deniedOrder,
@@ -323,15 +388,18 @@ public final class CustomerIntegrationTest {
           CustomerIntegrationTest::deniedOrder,
           () -> executeApp("EXEC dbo.usp_RefundOrder ?,?", customerB.user().id(), orderA));
       rejects(
-          "customer cannot refund counter staff order",
+          "customer cannot refund another user’s order",
           CustomerIntegrationTest::deniedOrder,
-          () -> customerA.refund(staffOrder));
+          () -> customerA.refund(viewerOrder));
       check(
           "PAID".equals(scalar("SELECT Status FROM dbo.Orders WHERE Id=?", orderA))
               && number(scalar("SELECT COUNT(*) FROM dbo.OrderLogs WHERE OrderId=?", orderA)) == 1,
           "failed ownership checks leave order and logs unchanged");
 
       customerA.refund(orderA);
+      check(
+          dailyRevenue(admin, day).subtract(initial).compareTo(new BigDecimal("60")) == 0,
+          "daily revenue excludes refunded tickets");
       check(
           "REFUNDED".equals(scalar("SELECT Status FROM dbo.Orders WHERE Id=?", orderA))
               && number(
@@ -341,24 +409,47 @@ public final class CustomerIntegrationTest {
           "customer can refund own order and release every seat");
       rejects(
           "customer cannot refund own order twice",
-          e -> e instanceof SQLException sql && sql.getErrorCode() == 51029,
+          e -> e instanceof SQLException sql && Database.errorCode(sql) == 51029,
           () -> customerA.refund(orderA));
       long resale = customerB.sell(showId, List.of(seat1));
       check(
           orderIds(customerB, today).equals(Set.of(orderB, resale)),
           "released seat can be repurchased with new customer ownership");
-      cashier.refund(orderB);
+      admin.refund(orderB);
       check(
           "REFUNDED".equals(scalar("SELECT Status FROM dbo.Orders WHERE Id=?", orderB)),
-          "cashier can process a customer's refund");
+          "admin can process a customer's refund");
       check(
           number(
                   scalar(
                       "SELECT ActorId FROM dbo.OrderLogs WHERE OrderId=? AND NewStatus='REFUNDED'",
                       orderB))
-              == cashier.user().id(),
-          "staff-assisted customer refund records actual actor");
+              == admin.user().id(),
+          "admin-assisted customer refund records actual actor");
 
+      executeOwner(
+          "UPDATE dbo.Shows SET"
+              + " StartTime=DATEADD(day,-2,SYSDATETIME()),EndTime=DATEADD(day,-1,SYSDATETIME())"
+              + " WHERE Id=?",
+          showId);
+      rejects(
+          "admin cannot refund after start",
+          e -> e instanceof SQLException sql && Database.errorCode(sql) == 51030,
+          () -> admin.refund(viewerOrder));
+      var past =
+          customerA.table("catalog").stream()
+              .filter(r -> number(r.get("movieId")) == movieId)
+              .toList();
+      check(
+          past.size() == 1
+              && "PAST".equals(past.get(0).get("phase"))
+              && number(past.get(0).get("id")) == pastShow
+              && number(past.get(0).get("availableSeats")) == 0,
+          "past films show last screening only, zero seats");
+      check(
+          admin.table("halls").stream()
+              .anyMatch(r -> number(r.get("id")) == hallId && number(r.get("totalSeats")) == 6),
+          "hall capacity counts physical seats");
       CountDownLatch gate = new CountDownLatch(1);
       ExecutorService workers = Executors.newFixedThreadPool(2);
       try {
@@ -390,7 +481,7 @@ public final class CustomerIntegrationTest {
                       usernameRace))
               == 1,
           "concurrent registration leaves one customer identity");
-      System.out.println("RESULT: " + passed + " customer checks passed against SQL Server.");
+      System.out.println("RESULT: " + passed + " customer checks passed.");
     } finally {
       try {
         cleanup();
@@ -401,22 +492,30 @@ public final class CustomerIntegrationTest {
     }
   }
 
+  private static BigDecimal dailyRevenue(CinemaService user, java.time.LocalDate day)
+      throws Exception {
+    var rows = user.table("daily", day, day);
+    if (rows.size() != 1 || !rows.get(0).get("dayKey").toString().startsWith(day.toString()))
+      throw new AssertionError("Unexpected daily revenue dates");
+    return new BigDecimal(rows.get(0).get("netRevenue").toString());
+  }
+
   private static void cleanup() throws Exception {
     try (Connection connection = ownerConnection()) {
       connection.setAutoCommit(false);
       try {
         if (hallId != 0) {
           String[] commands = {
-            "DELETE l FROM dbo.OrderLogs l JOIN dbo.Orders o ON o.Id=l.OrderId JOIN dbo.Shows s ON"
-                + " s.Id=o.ShowId WHERE s.HallId=?",
+            "DELETE FROM dbo.OrderLogs WHERE OrderId IN (SELECT o.Id FROM dbo.Orders o JOIN"
+                + " dbo.Shows s ON s.Id=o.ShowId WHERE s.HallId=?)",
             "DELETE FROM dbo.Tickets WHERE HallId=?",
-            "DELETE o FROM dbo.Orders o JOIN dbo.Shows s ON s.Id=o.ShowId WHERE s.HallId=?",
+            "DELETE FROM dbo.Orders WHERE ShowId IN (SELECT Id FROM dbo.Shows WHERE HallId=?)",
             "DELETE FROM dbo.Shows WHERE HallId=?",
             "DELETE FROM dbo.Seats WHERE HallId=?",
             "DELETE FROM dbo.Halls WHERE Id=?"
           };
           for (String sql : commands) {
-            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            try (PreparedStatement statement = Database.prepare(connection, sql)) {
               statement.setInt(1, hallId);
               statement.executeUpdate();
             }
@@ -424,15 +523,16 @@ public final class CustomerIntegrationTest {
         }
         for (int id : fixtureMovieIds) {
           try (PreparedStatement statement =
-              connection.prepareStatement("DELETE FROM dbo.Movies WHERE Id=? AND Title IN (?,?)")) {
-            bind(statement, id, tag, tag + "-inactive");
+              Database.prepare(
+                  connection, "DELETE FROM dbo.Movies WHERE Id=? AND Title IN (?,?)")) {
+            bind(statement, id, tag, tag + "-unscheduled");
             statement.executeUpdate();
           }
         }
         for (String username : fixtureUsernames) {
           try (PreparedStatement statement =
-              connection.prepareStatement(
-                  "DELETE FROM dbo.AppUsers WHERE Username=? AND Role='CUSTOMER'")) {
+              Database.prepare(
+                  connection, "DELETE FROM dbo.AppUsers WHERE Username=? AND Role='CUSTOMER'")) {
             statement.setString(1, username);
             statement.executeUpdate();
           }

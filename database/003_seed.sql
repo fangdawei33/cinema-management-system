@@ -10,7 +10,7 @@ USE CinemaCourseDB;
 GO
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
--- 演示账号 admin / cashier，初始密码 Cinema@2026，仅供本地课设演示。
+-- 演示账号 admin / viewer，初始密码 Cinema@2026，仅供本地课设演示。
 -- PBKDF2-HMAC-SHA256，210000 次，格式 pbkdf2:次数:Base64盐:Base64派生值。
 IF EXISTS(SELECT 1 FROM dbo.AppUsers)
     THROW 51100,N'已有账号数据，拒绝重复写入演示数据。',1;
@@ -18,11 +18,11 @@ BEGIN TRY
     BEGIN TRANSACTION;
     INSERT dbo.AppUsers(Username,PasswordHash,DisplayName,Role,Active) VALUES
     (N'admin',N'pbkdf2:210000:Y2luZW1hLWNvdXJzZS1kZW1vLXYx:mFABWtIaWjerrXQasXoK9/GpfLJIeIqzEEg6BWjjTC4=',N'影院管理员','ADMIN',1),
-    (N'cashier',N'pbkdf2:210000:Y2luZW1hLWNvdXJzZS1kZW1vLXYx:mFABWtIaWjerrXQasXoK9/GpfLJIeIqzEEg6BWjjTC4=',N'演示售票员','CASHIER',1);
+    (N'viewer',N'pbkdf2:210000:Y2luZW1hLWNvdXJzZS1kZW1vLXYx:mFABWtIaWjerrXQasXoK9/GpfLJIeIqzEEg6BWjjTC4=',N'演示用户','CUSTOMER',1);
     DECLARE @admin int=(SELECT Id FROM dbo.AppUsers WHERE Username=N'admin');
-    EXEC dbo.usp_SaveMovie @admin,NULL,N'星海远航',120,1;
-    EXEC dbo.usp_SaveMovie @admin,NULL,N'山城来信',105,1;
-    EXEC dbo.usp_SaveMovie @admin,NULL,N'夏日回声',95,1;
+    EXEC dbo.usp_SaveMovie @admin,NULL,N'星海远航',120;
+    EXEC dbo.usp_SaveMovie @admin,NULL,N'山城来信',105;
+    EXEC dbo.usp_SaveMovie @admin,NULL,N'夏日回声',95;
     EXEC dbo.usp_SaveHall @admin,NULL,N'一号激光厅',8,10;
     EXEC dbo.usp_SaveHall @admin,NULL,N'二号舒享厅',6,8;
     DECLARE @hall1 int=(SELECT Id FROM dbo.Halls WHERE Name=N'一号激光厅'),

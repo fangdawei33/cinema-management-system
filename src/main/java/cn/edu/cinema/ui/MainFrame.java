@@ -19,21 +19,11 @@ public final class MainFrame extends JFrame {
   private final JPanel content = new JPanel(cards);
   private final JLabel status = Ui.label("就绪", 12, Ui.MUTED);
   private final Map<String, JButton> navButtons = new LinkedHashMap<>();
-  private String activePage = "ticket";
   private boolean busy;
-  private final Ui.Grid showGrid =
-      new Ui.Grid(
-          new String[] {"影片", "影厅", "开场时间", "票价", "余座"},
-          "movieTitle",
-          "hallName",
-          "startTime",
-          "price",
-          "availableSeats");
   private final JPanel seatGrid = Ui.panel(new GridBagLayout());
-  private final JLabel chosenShow = Ui.label("选择左侧场次，开始选座", 16, Ui.INK);
   private final JLabel selection = Ui.label("尚未选座", 14, Ui.MUTED);
   private final JTextField movieSearch = Ui.field("", 16);
-  private final JButton sellButton = Ui.primary("确认售票 · 模拟付款", this::sell);
+  private final JButton sellButton = Ui.primary("确认购票 · 模拟付款", this::sell);
   private final Set<Integer> selectedSeats = new LinkedHashSet<>();
   private Map<String, Object> currentShow;
   private List<Map<String, Object>> currentSeats = List.of();
@@ -50,7 +40,7 @@ public final class MainFrame extends JFrame {
           "totalAmount",
           "status",
           "createdAt",
-          "cashier");
+          "buyer");
   private final JTextField statsFrom = Ui.field(LocalDate.now().toString(), 10),
       statsTo = Ui.field(LocalDate.now().plusDays(7).toString(), 10);
   private final Ui.Grid statsGrid =
@@ -68,13 +58,12 @@ public final class MainFrame extends JFrame {
       tickets = Ui.heading("0"),
       occupancy = Ui.heading("0.00 %");
   private final Ui.Grid movieGrid =
-      new Ui.Grid(
-          new String[] {"编号", "影片名称", "片长 / 分钟", "状态"}, "id", "title", "durationMinutes", "active");
+      new Ui.Grid(new String[] {"影片编号", "影片名称", "片长 / 分钟"}, "id", "title", "durationMinutes");
   private final Ui.Grid hallGrid =
-      new Ui.Grid(new String[] {"编号", "影厅名称", "排数", "每排座位"}, "id", "name", "rowCount", "colCount");
+      new Ui.Grid(new String[] {"影厅编号", "影厅名称", "总座位数"}, "id", "name", "totalSeats");
   private final Ui.Grid adminShowGrid =
       new Ui.Grid(
-          new String[] {"编号", "影片", "影厅", "开场时间", "结束时间", "票价", "散场间隔 / 分钟", "余座"},
+          new String[] {"编号", "影片", "影厅", "开场时间", "结束时间", "票价", "清场间隔 / 分钟", "余座"},
           "id",
           "movieTitle",
           "hallName",
@@ -97,103 +86,104 @@ public final class MainFrame extends JFrame {
     super("影院排片与售票管理系统");
     this.service = service;
     if (service.user().isCustomer()) {
+      CustomerView.titleBar(this);
       setTitle("影院购票 · " + service.user().displayName());
-      sellButton.setText("确认购票 · 模拟付款");
     }
     setDefaultCloseOperation(EXIT_ON_CLOSE);
-    setSize(1360, 880);
-    setMinimumSize(new Dimension(1120, 740));
+    setIconImage(CinemaArt.logo());
+    Rectangle usable = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+    setMinimumSize(new Dimension(Math.min(1080, usable.width), Math.min(690, usable.height)));
+    setSize(Math.min(1360, usable.width), Math.min(880, usable.height));
     setLocationRelativeTo(null);
     JPanel shell = new JPanel(new BorderLayout());
-    shell.setBackground(Ui.BG);
-    shell.add(sidebar(), BorderLayout.WEST);
     JPanel workspace = new JPanel(new BorderLayout(0, 16));
-    workspace.setBackground(Ui.BG);
-    workspace.setBorder(new EmptyBorder(22, 24, 14, 24));
-    JPanel top = Ui.panel(new BorderLayout());
-    top.add(
-        Ui.label(service.user().isCustomer() ? "影院购票中心" : "影院运营工作台", 14, Ui.MUTED),
-        BorderLayout.WEST);
-    top.add(
-        Ui.label(
-            service.user().displayName()
-                + "（"
-                + service.user().username()
-                + "） · "
-                + service.user().roleName(),
-            14,
-            Ui.INK),
-        BorderLayout.EAST);
-    workspace.add(top, BorderLayout.NORTH);
+    boolean customer = service.user().isCustomer();
+    if (customer) {
+      shell.setBackground(CustomerView.BG);
+      workspace.setOpaque(false);
+      workspace.setBorder(new EmptyBorder(0, 26, 20, 26));
+      shell.add(
+          CustomerView.header(
+              service.user().displayName(),
+              navButtons,
+              this::navigate,
+              this::passwordForm,
+              this::logout),
+          BorderLayout.NORTH);
+    } else {
+      shell.setBackground(Ui.BG);
+      shell.add(sidebar(), BorderLayout.WEST);
+
+      workspace.setBackground(Ui.BG);
+      workspace.setBorder(new EmptyBorder(22, 24, 14, 24));
+      JPanel top = Ui.panel(new BorderLayout());
+      day.setText(
+          LocalDate.now()
+              .format(
+                  java.time.format.DateTimeFormatter.ofPattern("yyyy年M月d日   EEEE", Locale.CHINA)));
+      day.setIcon(CinemaArt.icon("calendar", 16, Ui.MUTED));
+      day.setIconTextGap(8);
+      top.add(day, BorderLayout.WEST);
+      JLabel profile =
+          Ui.label(
+              service.user().displayName() + "   /   " + service.user().roleName(), 13, Ui.INK);
+      profile.setIcon(CinemaArt.icon("user", 18, Ui.MUTED));
+      profile.setIconTextGap(7);
+      top.add(profile, BorderLayout.EAST);
+      workspace.add(top, BorderLayout.NORTH);
+
+      workspace.add(status, BorderLayout.SOUTH);
+    }
     content.setOpaque(false);
-    content.add(ticketPage(), "ticket");
+    if (customer) content.add(ticketPage(), "ticket");
     content.add(orderPage(), "orders");
-    if (service.user().isStaff()) content.add(statsPage(), "stats");
     if (service.user().isAdmin()) {
+      content.add(userPage(), "user");
+      content.add(statsPage(), "stats");
       content.add(adminPage(), "admin");
       content.add(logPage(), "logs");
     }
     workspace.add(content, BorderLayout.CENTER);
-    workspace.add(status, BorderLayout.SOUTH);
     shell.add(workspace, BorderLayout.CENTER);
     setContentPane(shell);
-    int[] showWidths = {100, 95, 150, 60, 45};
-    for (int i = 0; i < showWidths.length; i++)
-      showGrid.table.getColumnModel().getColumn(i).setPreferredWidth(showWidths[i]);
-    showGrid
-        .table
-        .getSelectionModel()
-        .addListSelectionListener(e -> {
-          if (!e.getValueIsAdjusting() && !busy) {
-            Map<String, Object> row = showGrid.selected();
-            if (row != null) loadSeats(row);
-          }
-        });
-    SwingUtilities.invokeLater(() -> navigate("ticket"));
+    SwingUtilities.invokeLater(() -> navigate(customer ? "ticket" : "admin"));
   }
 
   private JPanel sidebar() {
     JPanel side = new JPanel();
     side.setLayout(new BoxLayout(side, BoxLayout.Y_AXIS));
     side.setBackground(Ui.NAVY);
-    side.setPreferredSize(new Dimension(210, 0));
-    side.setBorder(new EmptyBorder(30, 18, 24, 18));
-    JLabel brand = Ui.label("CINEMA", 25, Color.WHITE);
-    brand.setFont(brand.getFont().deriveFont(Font.BOLD));
-    brand.setAlignmentX(Component.LEFT_ALIGNMENT);
+    side.setPreferredSize(new Dimension(198, 0));
+    side.setBorder(new EmptyBorder(27, 14, 22, 14));
+    JLabel brand = CinemaArt.brand(21);
+    brand.setBorder(new EmptyBorder(0, 9, 0, 0));
+    brand.setAlignmentX(0);
     side.add(brand);
-    side.add(Box.createVerticalStrut(7));
-    side.add(
-        Ui.label(
-            service.user().isCustomer() ? "电影与我的观影" : "排片与售票管理", 13, new Color(157, 179, 210)));
-    side.add(Box.createVerticalStrut(38));
-    nav(side, "ticket", service.user().isCustomer() ? "选座购票" : "选座售票");
-    nav(side, "orders", service.user().isCustomer() ? "我的订单" : "订单与退票");
-    if (service.user().isStaff()) nav(side, "stats", "经营统计");
-    if (service.user().isAdmin()) {
-      side.add(Box.createVerticalStrut(18));
-      nav(side, "admin", "基础资料与排片");
-      nav(side, "logs", "订单状态日志");
-    }
+    side.add(Box.createVerticalStrut(37));
+    group(side, "管理中心");
+    nav(side, "admin", "影院管理");
+    nav(side, "user", "用户管理");
+    nav(side, "orders", "订单管理");
+    nav(side, "stats", "票房统计");
+    nav(side, "logs", "订单日志");
     side.add(Box.createVerticalGlue());
-    side.add(Ui.label("单影院 · 模拟付款", 12, new Color(157, 179, 210)));
-    side.add(Box.createVerticalStrut(14));
+    group(side, "账号设置");
+
     JButton passwordButton = Ui.button("修改密码", this::passwordForm);
-    passwordButton.setAlignmentX(Component.LEFT_ALIGNMENT);
+    styleNav(passwordButton, "key");
     side.add(passwordButton);
     side.add(Box.createVerticalStrut(8));
-    JButton out =
-        Ui.button(
-            "退出登录",
-            () -> {
-              if (!busy && Ui.confirm(this, "退出当前账号？")) {
-                new LoginFrame().setVisible(true);
-                dispose();
-              }
-            });
-    out.setAlignmentX(Component.LEFT_ALIGNMENT);
+    JButton out = Ui.button("退出登录", this::logout);
+    styleNav(out, "exit");
     side.add(out);
     return side;
+  }
+
+  private void logout() {
+    if (!busy && Ui.confirm(this, "退出当前账号？")) {
+      new LoginFrame().setVisible(true);
+      dispose();
+    }
   }
 
   private void passwordForm() {
@@ -221,16 +211,33 @@ public final class MainFrame extends JFrame {
         () -> JOptionPane.showMessageDialog(this, "密码已修改，下次登录请使用新密码。"));
   }
 
+  private void group(JPanel side, String text) {
+    JLabel l = Ui.label(text, 12, new Color(0x91A3C4));
+    l.setBorder(new EmptyBorder(0, 14, 12, 0));
+    l.setAlignmentX(0);
+    side.add(l);
+  }
+
+  private void styleNav(JButton b, String key) {
+    b.setFocusPainted(false);
+    b.setAlignmentX(0);
+    b.setMaximumSize(new Dimension(170, 46));
+    b.setPreferredSize(new Dimension(170, 46));
+    b.setHorizontalAlignment(SwingConstants.LEFT);
+    b.setMargin(new Insets(8, 12, 8, 10));
+    b.setIcon(CinemaArt.icon(key, 20, null));
+    b.setIconTextGap(12);
+    b.setBackground(Ui.NAVY);
+    b.setForeground(new Color(0xD8E0F0));
+    b.putClientProperty("JButton.buttonType", null);
+    b.putClientProperty(
+        "FlatLaf.style",
+        "borderWidth: 0; hoverBackground: #2D3E5A; pressedBackground: #354768; focusWidth: 1");
+  }
+
   private void nav(JPanel side, String key, String title) {
     JButton b = Ui.button(title, () -> navigate(key));
-    b.setAlignmentX(Component.LEFT_ALIGNMENT);
-    b.setMaximumSize(new Dimension(174, 46));
-    b.setPreferredSize(new Dimension(174, 46));
-    b.setHorizontalAlignment(SwingConstants.LEFT);
-    b.setBackground(Ui.NAVY);
-    b.setForeground(Color.WHITE);
-    b.setOpaque(true);
-    b.setBorderPainted(false);
+    styleNav(b, key);
     navButtons.put(key, b);
     side.add(b);
     side.add(Box.createVerticalStrut(8));
@@ -247,14 +254,28 @@ public final class MainFrame extends JFrame {
 
   private void navigate(String key) {
     if (busy || !navButtons.containsKey(key)) return;
-    activePage = key;
+    if (service.user().isCustomer() && !canLeaveSeats()) return;
+    if (service.user().isCustomer() && key.equals("orders")) selectedSeats.clear();
     cards.show(content, key);
-    navButtons.forEach((k, b) -> b.setBackground(k.equals(key) ? new Color(42, 66, 102) : Ui.NAVY));
+    navButtons.forEach((k, b) -> {
+      boolean active = k.equals(key);
+      if (service.user().isCustomer()) {
+        b.setSelected(active);
+        b.setForeground(active ? CustomerView.ACCENT : CustomerView.MUTED);
+        b.setFont(Ui.font(15, active));
+        return;
+      }
+      b.setBackground(active ? new Color(0x30405D) : Ui.NAVY);
+      b.setForeground(active ? Color.WHITE : new Color(0xD8E0F0));
+      b.setIcon(CinemaArt.icon(k, 20, active ? new Color(0xFF9176) : null));
+      b.setFont(Ui.font(14, active));
+    });
     switch (key) {
       case "ticket" -> refreshShows();
       case "orders" -> refreshOrders();
       case "stats" -> refreshStats();
       case "admin" -> refreshAdmin();
+      case "user" -> refreshUsers();
       case "logs" -> refreshLogs();
     }
   }
@@ -308,54 +329,72 @@ public final class MainFrame extends JFrame {
     return bar;
   }
 
+  private BookingView booking;
+  private FilmBanner banner;
+
+  private boolean canLeaveSeats() {
+    return selectedSeats.isEmpty() || Ui.confirm(this, "离开后会清空当前选座，继续吗？");
+  }
+
+  private void changeSession() {
+    if (busy || !canLeaveSeats()) return;
+    currentSeats = List.of();
+    currentShow = null;
+    selectedSeats.clear();
+    updateSelection();
+    booking.backToShows();
+  }
+
+  private final JLabel seatNames = Ui.label("", 13, Ui.MUTED);
+  private final JLabel amount = Ui.bold("¥ 0.00", 22, Ui.ACCENT);
+  private final JLabel day = Ui.label("", 13, Ui.MUTED);
+
   private JPanel ticketPage() {
-    JPanel p = page(service.user().isCustomer() ? "选座购票" : "选座售票", "选择未开场场次和座位，确认金额后完成模拟付款。");
-    JPanel body = Ui.panel(new BorderLayout(0, 12));
-    body.add(
-        toolbar(
-            new JLabel("影片名称"),
+    banner =
+        new FilmBanner(name -> {
+          if (!busy) booking.openFilm(name);
+        });
+    JScrollPane seatScroll = CustomerView.scroll(seatGrid);
+    javax.swing.Timer resize =
+        new javax.swing.Timer(
+            100,
+            e -> {
+              if (!currentSeats.isEmpty()) renderSeats();
+            });
+    resize.setRepeats(false);
+    seatScroll.addComponentListener(
+        new java.awt.event.ComponentAdapter() {
+          public void componentResized(java.awt.event.ComponentEvent e) {
+            resize.restart();
+          }
+        });
+
+    movieSearch.putClientProperty("JTextField.placeholderText", "搜索影片名称");
+    movieSearch.putClientProperty("JTextField.leadingIcon", CinemaArt.icon("search", 17, Ui.MUTED));
+    movieSearch.putClientProperty("JTextField.showClearButton", true);
+    movieSearch.putClientProperty(
+        "JTextField.clearCallback",
+        (Runnable)
+            () -> {
+              if (!busy) {
+                movieSearch.setText("");
+                refreshShows();
+              }
+            });
+    movieSearch.addActionListener(e -> refreshShows());
+    booking =
+        new BookingView(
+            banner,
             movieSearch,
-            Ui.button("查询 / 刷新", this::refreshShows),
-            Ui.label("仅显示未开场场次", 12, Ui.MUTED)),
-        BorderLayout.NORTH);
-    movieSearch.addActionListener(e -> {
-      if (!busy) refreshShows();
-    });
-    JPanel left = Ui.card(new BorderLayout(0, 12));
-    left.add(Ui.label("可售场次", 17, Ui.INK), BorderLayout.NORTH);
-    left.add(showGrid.scroll(), BorderLayout.CENTER);
-    left.setMinimumSize(new Dimension(350, 200));
-    JPanel right = Ui.card(new BorderLayout(0, 14));
-    JPanel header = Ui.panel(new GridLayout(2, 1, 0, 8));
-    header.add(chosenShow);
-    JLabel screen = Ui.label("银 幕 方 向", 14, Ui.MUTED);
-    screen.setHorizontalAlignment(SwingConstants.CENTER);
-    screen.setBorder(BorderFactory.createMatteBorder(2, 0, 0, 0, Ui.LINE));
-    header.add(screen);
-    right.add(header, BorderLayout.NORTH);
-    JScrollPane seatScroll = new JScrollPane(seatGrid);
-    seatScroll.setBorder(null);
-    seatScroll.getViewport().setBackground(Color.WHITE);
-    right.add(seatScroll, BorderLayout.CENTER);
-    JPanel footer = Ui.panel(new BorderLayout(0, 14));
-    footer.add(
-        toolbar(
-            Ui.label("□ 可售", 12, Ui.MUTED),
-            Ui.label("■ 已选", 12, Ui.BLUE),
-            Ui.label("■ 已售 / 停用", 12, Ui.MUTED)),
-        BorderLayout.NORTH);
-    footer.add(selection, BorderLayout.CENTER);
-    sellButton.setEnabled(false);
-    footer.add(sellButton, BorderLayout.SOUTH);
-    right.add(footer, BorderLayout.SOUTH);
-    right.setMinimumSize(new Dimension(350, 200));
-    JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, right);
-    split.setBorder(null);
-    split.setResizeWeight(.49);
-    split.setDividerLocation(490);
-    body.add(split, BorderLayout.CENTER);
-    p.add(body, BorderLayout.CENTER);
-    return p;
+            this::refreshShows,
+            row -> {
+              if (busy) return;
+              booking.seatPage(row);
+              loadSeats(row);
+            });
+    booking.seatLayout(
+        seatScroll, selection, seatNames, amount, sellButton, this::changeSession, this::recommend);
+    return booking;
   }
 
   private void refreshShows() {
@@ -367,59 +406,96 @@ public final class MainFrame extends JFrame {
     seatGrid.removeAll();
     seatGrid.revalidate();
     seatGrid.repaint();
-    chosenShow.setText("选择左侧场次，开始选座");
     updateSelection();
     run(
-        "正在读取可售场次…",
-        () -> service.table("shows"),
-        rows -> {
-          showGrid.set(
-              rows.stream()
-                  .filter(r -> Ui.time(r.get("startTime")).isAfter(LocalDateTime.now()))
-                  .filter(r -> Ui.str(r, "movieTitle").toLowerCase(Locale.ROOT).contains(keyword))
-                  .toList());
-          status.setText("共 " + showGrid.rows.size() + " 个未开场场次");
-        });
+        "正在读取影片…",
+        () -> service.table("catalog"),
+        rows ->
+            booking.showMovies(
+                rows.stream()
+                    .filter(r -> Ui.str(r, "movieTitle").toLowerCase(Locale.ROOT).contains(keyword))
+                    .toList()));
   }
 
   private void loadSeats(Map<String, Object> row) {
+    currentShow = null;
+    currentSeats = List.of();
+    selectedSeats.clear();
+    seatGrid.removeAll();
+    updateSelection();
     run(
         "正在读取座位…",
         () -> service.table("showSeats", Ui.number(row.get("id"))),
         rows -> {
+          if (rows.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "本场已结束或没有可用座位，请重新选择。");
+            refreshShows();
+            return;
+          }
           currentShow = row;
           currentSeats = rows;
           selectedSeats.clear();
-          chosenShow.setText(
-              Ui.str(row, "movieTitle")
-                  + " · "
-                  + Ui.str(row, "hallName")
-                  + " · "
-                  + Ui.TIME.format(Ui.time(row.get("startTime"))));
           renderSeats();
         });
+  }
+
+  private void recommend(int count) {
+    if (busy || currentShow == null) return;
+    var seats = SeatSuggestion.find(currentSeats, count);
+    if (seats.isEmpty()) {
+      JOptionPane.showMessageDialog(this, "本场没有可用的 " + count + " 人连座，请减少人数或手动选座。");
+      return;
+    }
+    selectedSeats.clear();
+    selectedSeats.addAll(seats);
+    renderSeats();
+    for (Component child : seatGrid.getComponents())
+      if (child instanceof JToggleButton b && b.isSelected()) CustomerView.animateSeat(b);
   }
 
   private void renderSeats() {
     seatGrid.removeAll();
     GridBagConstraints c = new GridBagConstraints();
-    c.insets = new Insets(3, 3, 3, 3);
+    int rows = currentSeats.stream().mapToInt(s -> Ui.number(s.get("rowNo"))).max().orElse(1);
+    int cols = currentSeats.stream().mapToInt(s -> Ui.number(s.get("colNo"))).max().orElse(1);
+    Dimension area = seatGrid.getParent().getSize();
+    int gap, h, pad, w;
+    int pitch = (area.height - 10) / rows;
+    gap = pitch < 25 ? 1 : pitch < 32 ? 2 : Math.min(11, pitch / 9);
+    h = Math.max(20, Math.min(49, pitch - gap * 2));
+    pad = Math.max(3, Math.min(10, (area.width - 90) / cols / 7));
+    w = Math.max(25, Math.min(h + 10, (area.width - 90) / cols - 2 * pad));
     for (Map<String, Object> seat : currentSeats) {
       int id = Ui.number(seat.get("id")),
           r = Ui.number(seat.get("rowNo")),
           col = Ui.number(seat.get("colNo"));
       boolean usable = Ui.bool(seat.get("active")) && !Ui.bool(seat.get("sold"));
-      JToggleButton b = new JToggleButton(r + "-" + col, selectedSeats.contains(id));
-      b.setFont(b.getFont().deriveFont(12f));
-      b.setPreferredSize(new Dimension(43, 38));
-      b.setMargin(new Insets(0, 0, 0, 0));
-      b.setFocusPainted(false);
+      if (col == 1) {
+        c.gridx = 0;
+        c.gridy = r - 1;
+        c.insets = new Insets(0, 0, 0, 11);
+        seatGrid.add(Ui.label(String.valueOf(r), 12, CustomerView.MUTED), c);
+        c.gridx = cols + 1;
+        c.insets = new Insets(0, 11, 0, 0);
+        seatGrid.add(Ui.label(String.valueOf(r), 12, CustomerView.MUTED), c);
+      }
+      c.insets = new Insets(gap, col == cols / 2 + 1 && cols >= 8 ? pad + 23 : pad, gap, pad);
+      JToggleButton b = new JToggleButton();
+      b.setSelected(selectedSeats.contains(id));
       b.setEnabled(usable);
-      b.setOpaque(true);
-      b.setBorderPainted(false);
-      b.setBackground(
-          !usable ? new Color(223, 228, 235) : b.isSelected() ? Ui.BLUE : new Color(224, 242, 239));
-      b.setForeground(b.isSelected() ? Color.WHITE : Ui.INK);
+      b.setRolloverEnabled(true);
+      b.setPreferredSize(new Dimension(w, h));
+      b.setMargin(new Insets(0, 0, 0, 0));
+      b.setBorder(null);
+      b.setContentAreaFilled(false);
+      b.setOpaque(false);
+      b.setFocusPainted(false);
+      b.setCursor(Cursor.getPredefinedCursor(usable ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+      b.setIcon(new CustomerView.Seat(0, w - 2, h - 2, String.valueOf(col)));
+      b.setSelectedIcon(new CustomerView.Seat(1, w - 2, h - 2, ""));
+      b.setDisabledIcon(
+          new CustomerView.Seat(Ui.bool(seat.get("active")) ? 2 : 3, w - 2, h - 2, ""));
+      b.getAccessibleContext().setAccessibleName(r + "排" + col + "座");
       b.setToolTipText(
           r
               + " 排 "
@@ -431,13 +507,17 @@ public final class MainFrame extends JFrame {
           b.setSelected(selectedSeats.contains(id));
           return;
         }
+        if (b.isSelected() && selectedSeats.size() == 50) {
+          b.setSelected(false);
+          JOptionPane.showMessageDialog(this, "每笔订单最多选择 50 个座位。");
+          return;
+        }
+        CustomerView.animateSeat(b);
         if (b.isSelected()) selectedSeats.add(id);
         else selectedSeats.remove(id);
-        b.setBackground(b.isSelected() ? Ui.BLUE : new Color(224, 242, 239));
-        b.setForeground(b.isSelected() ? Color.WHITE : Ui.INK);
         updateSelection();
       });
-      c.gridx = col - 1;
+      c.gridx = col;
       c.gridy = r - 1;
       seatGrid.add(b, c);
     }
@@ -450,8 +530,19 @@ public final class MainFrame extends JFrame {
     int count = selectedSeats.size();
     BigDecimal price =
         currentShow == null ? BigDecimal.ZERO : new BigDecimal(currentShow.get("price").toString());
-    selection.setText(
-        "已选 " + count + " 座    合计 ¥ " + Ui.money(price.multiply(BigDecimal.valueOf(count))));
+    selection.setText("已选 " + count + " 座");
+    amount.setText("¥ " + Ui.money(price.multiply(BigDecimal.valueOf(count))));
+    String names =
+        currentSeats.stream()
+            .filter(s -> selectedSeats.contains(Ui.number(s.get("id"))))
+            .map(s -> s.get("rowNo") + "排" + s.get("colNo") + "座")
+            .collect(java.util.stream.Collectors.joining("    "));
+    seatNames.setText(
+        count == 0 ? "请选择座位" : count > 3 ? names.split("    ")[0] + " 等 " + count + " 个座位" : names);
+    seatNames.setToolTipText(
+        names.isEmpty()
+            ? null
+            : "<html>" + names.replaceAll("((?:[0-9]+排[0-9]+座    ){5})", "$1<br>") + "</html>");
     sellButton.setEnabled(count > 0 && currentShow != null);
   }
 
@@ -465,37 +556,43 @@ public final class MainFrame extends JFrame {
             .map(r -> r.get("rowNo") + "排" + r.get("colNo") + "座")
             .reduce((a, b) -> a + "、" + b)
             .orElse("");
-    if (!Ui.confirm(
-        this,
-        "影片："
-            + currentShow.get("movieTitle")
-            + "\n场次："
-            + Ui.TIME.format(Ui.time(currentShow.get("startTime")))
-            + "\n座位："
-            + seatNames
-            + "\n"
-            + selection.getText()
-            + "\n\n确认模拟付款并生成订单？")) return;
+    Map<String, Object> show = currentShow;
+    String total = amount.getText();
+    if (booking != null) booking.showStep(3);
+    boolean confirmed;
+    try {
+      confirmed = new TicketDialog(this, show, seatNames, total, null).open();
+    } finally {
+      if (booking != null) booking.showStep(2);
+    }
+    if (!confirmed) return;
     run(
-        "正在提交售票事务…",
+        "正在提交订单…",
         () -> service.sell(showId, seats),
         id -> {
-          JOptionPane.showMessageDialog(
-              this,
-              (service.user().isCustomer() ? "购票成功，订单号：" : "售票成功，订单号：") + id + "\n本次为模拟付款。",
-              service.user().isCustomer() ? "购票完成" : "售票完成",
-              JOptionPane.INFORMATION_MESSAGE);
+          if (booking != null) booking.showStep(4);
+          new TicketDialog(this, show, seatNames, total, id).open();
           refreshShows();
         });
   }
 
+  private void viewTicket() {
+    var row = require(orderGrid, "订单");
+    if (row == null || busy) return;
+    new TicketDialog(
+            this,
+            row,
+            Ui.str(row, "seats"),
+            "¥ " + Ui.money(row.get("totalAmount")),
+            (Number) row.get("id"))
+        .open();
+  }
+
   private JPanel orderPage() {
-    JPanel p =
-        page(
-            service.user().isCustomer() ? "我的订单" : "订单与退票",
-            service.user().isCustomer()
-                ? "仅展示当前账号的订单；开场前可整单退票，退款为模拟操作。"
-                : "按订单创建日期查询；整单退票仅限开场前，退票后座位重新可售。");
+    if (service.user().isCustomer())
+      return CustomerView.orders(
+          orderGrid, orderFrom, orderTo, this::refreshOrders, this::refund, this::viewTicket);
+    JPanel p = page("订单管理", "按下单日期查询全部订单，开场前可为用户办理整单退票。");
     JPanel body = Ui.card(new BorderLayout(0, 16));
     body.add(
         toolbar(
@@ -503,8 +600,8 @@ public final class MainFrame extends JFrame {
             orderFrom,
             new JLabel("至"),
             orderTo,
-            Ui.button("查询订单", this::refreshOrders),
-            Ui.button("退还所选订单", this::refund)),
+            Ui.primary("查询订单", this::refreshOrders),
+            Ui.button("代办退票", this::refund)),
         BorderLayout.NORTH);
     body.add(orderGrid.scroll(), BorderLayout.CENTER);
     p.add(body, BorderLayout.CENTER);
@@ -528,7 +625,7 @@ public final class MainFrame extends JFrame {
             status.setText("共 " + rows.size() + " 笔订单");
           });
     } catch (Exception ex) {
-      Ui.error(this, new IllegalArgumentException("请输入有效的日期，格式为 yyyy-MM-dd；结束日期不能早于开始日期。"));
+      Ui.error(this, new IllegalArgumentException("请输入有效的日期，格式为 yyyy-MM-dd，结束日期不能早于开始日期。"));
     }
   }
 
@@ -563,18 +660,23 @@ public final class MainFrame extends JFrame {
         });
   }
 
+  private final SalesChart salesChart = new SalesChart();
+
   private JPanel statsPage() {
-    JPanel p = page("经营统计", "按场次开场日期统计；净票房扣除整单退款，上座率按有效售出票数计算。");
+    JPanel p = Ui.panel(new BorderLayout(0, 14));
     JPanel body = Ui.panel(new BorderLayout(0, 18));
     JPanel upper = Ui.panel(new BorderLayout(0, 16));
-    upper.add(
+    JPanel controls = Ui.panel(new BorderLayout());
+    controls.add(Ui.heading("票房统计"), BorderLayout.WEST);
+    controls.add(
         toolbar(
             new JLabel("场次日期"),
             statsFrom,
             new JLabel("至"),
             statsTo,
-            Ui.button("查询统计", this::refreshStats)),
-        BorderLayout.NORTH);
+            Ui.primary("查询统计", this::refreshStats)),
+        BorderLayout.EAST);
+    upper.add(controls, BorderLayout.NORTH);
     JPanel metrics = Ui.panel(new GridLayout(1, 3, 16, 0));
     metrics.add(metric("净票房", revenue));
     metrics.add(metric("有效售出票数", tickets));
@@ -582,28 +684,40 @@ public final class MainFrame extends JFrame {
     upper.add(metrics, BorderLayout.CENTER);
     body.add(upper, BorderLayout.NORTH);
     JPanel table = Ui.card(new BorderLayout(0, 12));
-    table.add(Ui.label("影片票房排行", 17, Ui.INK), BorderLayout.NORTH);
+    table.add(Ui.bold("影片票房排行", 17, Ui.INK), BorderLayout.NORTH);
     table.add(statsGrid.scroll(), BorderLayout.CENTER);
+    upper.add(salesChart, BorderLayout.SOUTH);
     body.add(table, BorderLayout.CENTER);
     p.add(body, BorderLayout.CENTER);
     return p;
   }
 
   private JPanel metric(String title, JLabel value) {
-    JPanel p = Ui.card(new GridLayout(2, 1, 0, 10));
-    p.add(Ui.label(title, 13, Ui.MUTED));
-    p.add(value);
+    JPanel p = Ui.card(new BorderLayout(0, 9));
+    JLabel heading = Ui.label(title, 14, Ui.MUTED);
+    Color accent = value == revenue ? Ui.ACCENT : value == tickets ? new Color(0x4165C5) : Ui.GREEN;
+    heading.setIcon(
+        CinemaArt.icon(
+            value == revenue ? "money" : value == tickets ? "ticket" : "percent", 21, accent));
+    heading.setIconTextGap(8);
+    value.setForeground(accent);
+    p.add(heading, BorderLayout.NORTH);
+    p.add(value, BorderLayout.CENTER);
     return p;
   }
+
+  private record Report(List<Map<String, Object>> totals, List<Map<String, Object>> daily) {}
 
   private void refreshStats() {
     try {
       LocalDate[] d = dates(statsFrom, statsTo);
       run(
           "正在汇总经营数据…",
-          () -> service.table("stats", d[0], d[1]),
-          rows -> {
+          () -> new Report(service.table("stats", d[0], d[1]), service.table("daily", d[0], d[1])),
+          report -> {
+            var rows = report.totals();
             statsGrid.set(rows);
+            salesChart.update(rows, report.daily(), d[0], d[1]);
             BigDecimal amount = BigDecimal.ZERO;
             long count = 0, capacity = 0;
             for (Map<String, Object> r : rows) {
@@ -618,18 +732,67 @@ public final class MainFrame extends JFrame {
                     Locale.ROOT, "%.2f %%", capacity == 0 ? 0 : 100.0 * count / capacity));
           });
     } catch (Exception ex) {
-      Ui.error(this, new IllegalArgumentException("请输入有效的日期，格式为 yyyy-MM-dd；结束日期不能早于开始日期。"));
+      Ui.error(this, new IllegalArgumentException("请输入有效的日期，格式为 yyyy-MM-dd，结束日期不能早于开始日期。"));
     }
   }
 
+  private final JTextField userSearch = Ui.field("", 18);
+  private final Ui.Grid userGrid =
+      new Ui.Grid(
+          new String[] {"用户编号", "用户名", "姓名", "账号状态"}, "id", "username", "displayName", "active");
+
+  private JPanel userPage() {
+    JPanel p = page("用户管理", "按用户名或姓名查找用户。停用后，用户无法登录或继续操作，已有订单保留。");
+    userSearch.addActionListener(e -> refreshUsers());
+    userSearch.putClientProperty("JTextField.placeholderText", "用户名或姓名");
+    userSearch.putClientProperty("JTextField.showClearButton", true);
+    JPanel body = Ui.card(new BorderLayout(0, 16));
+    body.add(
+        toolbar(
+            userSearch,
+            Ui.primary("查询", this::refreshUsers),
+            Ui.button("启用账号", () -> setUserActive(true)),
+            Ui.button("停用账号", () -> setUserActive(false))),
+        BorderLayout.NORTH);
+    body.add(userGrid.scroll(), BorderLayout.CENTER);
+    p.add(body, BorderLayout.CENTER);
+    return p;
+  }
+
+  private void refreshUsers() {
+    String keyword = userSearch.getText().trim();
+    run(
+        "正在查询用户…",
+        () -> service.table("users", keyword),
+        rows -> {
+          userGrid.set(rows);
+          status.setText("共 " + rows.size() + " 名用户");
+        });
+  }
+
+  private void setUserActive(boolean active) {
+    if (busy) return;
+    var row = require(userGrid, "用户记录");
+    if (row == null) return;
+    String action = active ? "启用" : "停用";
+    if (Ui.bool(row.get("active")) == active) {
+      JOptionPane.showMessageDialog(this, "该账号已" + action + "。");
+      return;
+    }
+    if (!Ui.confirm(this, "确认" + action + "用户「" + row.get("username") + "」的账号？")) return;
+    change("正在" + action + "账号…", () -> service.setUserActive(id(row), active), this::refreshUsers);
+  }
+
   private JPanel adminPage() {
-    JPanel p = page("基础资料与排片", "维护影片、影厅及座位，安排场次；已产生订单的场次受到保护。");
+    JPanel p = page("影院管理", "维护影片、影厅及座位，安排场次，已产生订单的场次受到保护。");
     JTabbedPane tabs = new JTabbedPane();
+    tabs.setBackground(Ui.BG);
+    tabs.setFont(Ui.font(14, true));
     tabs.addTab(
         "影片管理",
         catalog(
             movieGrid,
-            Ui.button("新增影片", () -> movieForm(null)),
+            Ui.primary("新增影片", () -> movieForm(null)),
             Ui.button(
                 "编辑影片",
                 () -> {
@@ -643,7 +806,7 @@ public final class MainFrame extends JFrame {
         "影厅与座位",
         catalog(
             hallGrid,
-            Ui.button("新增影厅", () -> hallForm(null)),
+            Ui.primary("新增影厅", () -> hallForm(null)),
             Ui.button(
                 "编辑影厅",
                 () -> {
@@ -658,7 +821,7 @@ public final class MainFrame extends JFrame {
         "场次排片",
         catalog(
             adminShowGrid,
-            Ui.button("新增场次", () -> showForm(null)),
+            Ui.primary("新增场次", () -> showForm(null)),
             Ui.button(
                 "编辑场次",
                 () -> {
@@ -676,6 +839,7 @@ public final class MainFrame extends JFrame {
   private JPanel catalog(Ui.Grid grid, JButton... buttons) {
     JPanel p = Ui.card(new BorderLayout(0, 16));
     JPanel bar = toolbar();
+    buttons[0].setIcon(CinemaArt.icon("add", 15, Color.WHITE));
     for (JButton b : buttons) bar.add(b);
     bar.add(Ui.button("刷新", this::refreshAdmin));
     p.add(bar, BorderLayout.NORTH);
@@ -716,8 +880,7 @@ public final class MainFrame extends JFrame {
         new JSpinner(
             new SpinnerNumberModel(
                 row == null ? 120 : Ui.number(row.get("durationMinutes")), 1, 600, 1));
-    JCheckBox active = new JCheckBox("允许安排新场次", row == null || Ui.bool(row.get("active")));
-    JPanel fields = Ui.form("影片名称", title, "片长（分钟）", duration, "状态", active);
+    JPanel fields = Ui.form("影片名称", title, "片长（分钟）", duration);
     while (JOptionPane.showConfirmDialog(
             this,
             fields,
@@ -732,9 +895,7 @@ public final class MainFrame extends JFrame {
       }
       change(
           "正在保存影片…",
-          () ->
-              service.saveMovie(
-                  id(row), name, ((Number) duration.getValue()).intValue(), active.isSelected()),
+          () -> service.saveMovie(id(row), name, ((Number) duration.getValue()).intValue()),
           this::refreshAdmin);
       return;
     }
@@ -797,10 +958,7 @@ public final class MainFrame extends JFrame {
     }
     JComboBox<Choice> movie = new JComboBox<>(), hall = new JComboBox<>();
     for (Map<String, Object> r : movieGrid.rows)
-      movie.addItem(
-          new Choice(
-              Ui.number(r.get("id")),
-              Ui.str(r, "title") + (Ui.bool(r.get("active")) ? "" : "（停用）")));
+      movie.addItem(new Choice(Ui.number(r.get("id")), Ui.str(r, "title")));
     for (Map<String, Object> r : hallGrid.rows)
       hall.addItem(new Choice(Ui.number(r.get("id")), Ui.str(r, "name")));
     if (row != null) {
@@ -831,7 +989,7 @@ public final class MainFrame extends JFrame {
             Ui.label("yyyy-MM-dd HH:mm", 12, Ui.MUTED),
             "票价（元）",
             price,
-            "散场间隔（分钟）",
+            "清场间隔（分钟）",
             cleanup);
     while (JOptionPane.showConfirmDialog(
             this,
@@ -883,8 +1041,7 @@ public final class MainFrame extends JFrame {
         () -> service.table("seats", hallId),
         rows -> {
           JDialog dialog = new JDialog(this, Ui.str(hall, "name") + " · 座位管理", true);
-          Ui.Grid grid =
-              new Ui.Grid(new String[] {"编号", "排", "座", "状态"}, "id", "rowNo", "colNo", "active");
+          Ui.Grid grid = new Ui.Grid(new String[] {"排号", "列号", "座位状态"}, "rowNo", "colNo", "active");
           grid.set(rows);
           JPanel p = Ui.card(new BorderLayout(0, 14));
           JButton enable = Ui.button("启用所选座位", () -> setSeat(dialog, grid, true, hallId)),
@@ -915,9 +1072,9 @@ public final class MainFrame extends JFrame {
   }
 
   private JPanel logPage() {
-    JPanel p = page("订单状态日志", "查看订单创建及退票的状态变更记录，便于追踪业务操作。");
+    JPanel p = page("订单日志", "查看订单创建及退票的状态变更记录，便于追踪业务操作。");
     JPanel body = Ui.card(new BorderLayout(0, 16));
-    body.add(toolbar(Ui.button("刷新日志", this::refreshLogs)), BorderLayout.NORTH);
+    body.add(toolbar(Ui.primary("刷新日志", this::refreshLogs)), BorderLayout.NORTH);
     body.add(logGrid.scroll(), BorderLayout.CENTER);
     p.add(body, BorderLayout.CENTER);
     return p;

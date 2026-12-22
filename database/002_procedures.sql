@@ -11,7 +11,7 @@ GO
 CREATE OR ALTER PROCEDURE dbo.usp_RequireActor @ActorId int, @AdminOnly bit = 0 AS
 BEGIN
     SET NOCOUNT ON;
-    IF NOT EXISTS (SELECT 1 FROM dbo.AppUsers WHERE Id=@ActorId AND Active=1 AND Role IN ('ADMIN','CASHIER','CUSTOMER')
+    IF NOT EXISTS (SELECT 1 FROM dbo.AppUsers WHERE Id=@ActorId AND Active=1 AND Role IN ('ADMIN','CUSTOMER')
        AND (@AdminOnly=0 OR Role='ADMIN'))
         THROW 51001, N'账号不可用或没有操作权限。', 1;
 END;
@@ -25,24 +25,22 @@ BEGIN
 END;
 GO
 CREATE OR ALTER PROCEDURE dbo.usp_SaveMovie
-    @ActorId int, @Id int=NULL, @Title nvarchar(100), @DurationMinutes int, @Active bit
+    @ActorId int, @Id int=NULL, @Title nvarchar(100), @DurationMinutes int
 AS
 BEGIN
     SET NOCOUNT ON; SET XACT_ABORT ON;
     EXEC dbo.usp_RequireActor @ActorId, 1;
-    IF LEN(LTRIM(RTRIM(ISNULL(@Title,N''))))=0 OR @DurationMinutes IS NULL OR @DurationMinutes NOT BETWEEN 1 AND 600 OR @Active IS NULL
-        THROW 51003,N'请输入影片名称、1 至 600 分钟的片长和有效状态。',1;
+    IF LEN(LTRIM(RTRIM(ISNULL(@Title,N''))))=0 OR @DurationMinutes IS NULL OR @DurationMinutes NOT BETWEEN 1 AND 600
+        THROW 51003,N'请输入影片名称、1 至 600 分钟的片长。',1;
     BEGIN TRY
         BEGIN TRANSACTION;
         EXEC dbo.usp_AcquireLock N'cinema-config';
         IF @Id IS NULL
-            INSERT dbo.Movies(Title,DurationMinutes,Active) VALUES(LTRIM(RTRIM(@Title)),@DurationMinutes,@Active);
+            INSERT dbo.Movies(Title,DurationMinutes) VALUES(LTRIM(RTRIM(@Title)),@DurationMinutes);
         ELSE BEGIN
             IF NOT EXISTS(SELECT 1 FROM dbo.Movies WHERE Id=@Id) THROW 51004,N'影片不存在。',1;
-            IF @Active=0 AND EXISTS(SELECT 1 FROM dbo.Shows WHERE MovieId=@Id AND StartTime>SYSDATETIME())
-                THROW 51005,N'影片仍有未开场场次，请先处理场次再停用影片。',1;
             -- 已排片场次的 EndTime 是排片时快照，不随片长修改而漂移。
-            UPDATE dbo.Movies SET Title=LTRIM(RTRIM(@Title)),DurationMinutes=@DurationMinutes,Active=@Active WHERE Id=@Id;
+            UPDATE dbo.Movies SET Title=LTRIM(RTRIM(@Title)),DurationMinutes=@DurationMinutes WHERE Id=@Id;
         END;
         COMMIT;
     END TRY BEGIN CATCH
@@ -151,7 +149,7 @@ BEGIN
     EXEC dbo.usp_RequireActor @ActorId,1;
     IF @StartTime IS NULL OR @StartTime<=SYSDATETIME() THROW 51014,N'只能安排未来场次。',1;
     IF @Price IS NULL OR @Price<=0 OR @Price>99999 OR @CleanupMinutes IS NULL OR @CleanupMinutes NOT BETWEEN 0 AND 120
-        THROW 51015,N'票价须大于 0 且不超过 99999，散场间隔须为 0 至 120 分钟。',1;
+        THROW 51015,N'票价须大于 0 且不超过 99999，清场间隔须为 0 至 120 分钟。',1;
     BEGIN TRY
         BEGIN TRANSACTION;
         EXEC dbo.usp_AcquireLock N'cinema-config';
@@ -166,8 +164,8 @@ BEGIN
         END;
         SET @resource=CONCAT(N'hall-',@HallId);
         EXEC dbo.usp_AcquireLock @resource;
-        SELECT @Duration=DurationMinutes FROM dbo.Movies WHERE Id=@MovieId AND Active=1;
-        IF @Duration IS NULL THROW 51019,N'影片不存在或已经停用。',1;
+        SELECT @Duration=DurationMinutes FROM dbo.Movies WHERE Id=@MovieId;
+        IF @Duration IS NULL THROW 51019,N'影片不存在。',1;
         IF NOT EXISTS(SELECT 1 FROM dbo.Halls WHERE Id=@HallId) THROW 51009,N'影厅不存在。',1;
         IF NOT EXISTS(SELECT 1 FROM dbo.Seats WHERE HallId=@HallId AND Active=1)
             THROW 51020,N'影厅没有可用座位。',1;
@@ -176,7 +174,7 @@ BEGIN
         IF EXISTS(SELECT 1 FROM dbo.Shows WHERE HallId=@HallId AND (@Id IS NULL OR Id<>@Id)
             AND StartTime<DATEADD(minute,@CleanupMinutes,@EndTime)
             AND DATEADD(minute,CleanupMinutes,EndTime)>@StartTime)
-            THROW 51021,N'排片与已有场次冲突，请同时预留散场间隔。',1;
+            THROW 51021,N'排片与已有场次冲突，请同时预留清场间隔。',1;
         IF @Id IS NULL
             INSERT dbo.Shows(MovieId,HallId,StartTime,EndTime,Price,CleanupMinutes)
             VALUES(@MovieId,@HallId,@StartTime,@EndTime,@Price,@CleanupMinutes);
@@ -215,7 +213,8 @@ CREATE OR ALTER PROCEDURE dbo.usp_SellTickets
 AS
 BEGIN
     SET NOCOUNT ON; SET XACT_ABORT ON;
-    EXEC dbo.usp_RequireActor @ActorId,0;
+    IF NOT EXISTS (SELECT 1 FROM dbo.AppUsers WHERE Id=@ActorId AND Active=1 AND Role='CUSTOMER')
+        THROW 51001,'仅已启用的用户可以购票。',1;
     DECLARE @Requested TABLE(SeatId int);
     IF @SeatIds IS NULL OR LEN(@SeatIds)=0 OR @SeatIds LIKE N'%,,%' OR LEFT(@SeatIds,1)=N',' OR RIGHT(@SeatIds,1)=N','
         THROW 51022,N'请选择有效座位。',1;
@@ -256,10 +255,10 @@ BEGIN
     EXEC dbo.usp_RequireActor @ActorId,0;
     BEGIN TRY
         BEGIN TRANSACTION;
-        -- Staff may process counter orders; customers may only refund their own purchase.
+        -- Administrators can assist with refunds. Customers can only refund their own orders.
         DECLARE @ShowId int=(SELECT o.ShowId FROM dbo.Orders o
             JOIN dbo.AppUsers u ON u.Id=@ActorId AND u.Active=1
-            WHERE o.Id=@OrderId AND (u.Role IN ('ADMIN','CASHIER') OR o.UserId=@ActorId));
+            WHERE o.Id=@OrderId AND (u.Role='ADMIN' OR (u.Role='CUSTOMER' AND o.UserId=@ActorId)));
         IF @ShowId IS NULL THROW 51031,N'订单不存在或无权退票。',1;
         DECLARE @resource nvarchar(255)=CONCAT(N'show-',@ShowId);
         EXEC dbo.usp_AcquireLock @resource;
@@ -289,7 +288,7 @@ BEGIN
        OR @DisplayName IS NULL OR LEN(@DisplayName) NOT BETWEEN 1 AND 50
        OR @PasswordHash IS NULL OR LEN(@PasswordHash) NOT BETWEEN 70 AND 256
        OR @PasswordHash NOT LIKE N'pbkdf2:210000:%'
-        THROW 51101,N'注册信息无效，请检查账号、昵称和密码。',1;
+        THROW 51101,N'注册信息无效，请检查账号、姓名和密码。',1;
     BEGIN TRY
         BEGIN TRANSACTION;
         DECLARE @resource nvarchar(255)=N'register-'+UPPER(@Username),@UserId int;
@@ -307,5 +306,17 @@ BEGIN
         IF ERROR_NUMBER() IN (2601,2627) THROW 51102,N'账号已存在，请换一个账号或直接登录。',1;
         THROW;
     END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_SetUserActive
+    @ActorId int, @UserId int, @Active int
+AS
+BEGIN
+    EXEC dbo.usp_RequireActor @ActorId,1;
+    IF @Active IS NULL OR @Active NOT IN (0,1)
+        OR NOT EXISTS (SELECT 1 FROM dbo.AppUsers WHERE Id=@UserId AND Role='CUSTOMER')
+        THROW 51103,'只能启用或停用用户账号。',1;
+    UPDATE dbo.AppUsers SET Active=@Active WHERE Id=@UserId AND Role='CUSTOMER';
 END;
 GO

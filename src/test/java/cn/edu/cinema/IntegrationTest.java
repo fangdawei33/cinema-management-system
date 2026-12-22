@@ -7,12 +7,15 @@ import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Runs against real SQL Server; creates a uniquely named fixture and removes only that fixture. */
+/**
+ * Runs against the configured database; creates a uniquely named fixture and removes only that
+ * fixture.
+ */
 public final class IntegrationTest {
   private static int passed;
   private static int movieId, hallId;
   private static final String tag = "IT-" + UUID.randomUUID().toString().substring(0, 8);
-  private static CinemaService admin, cashier;
+  private static CinemaService admin, buyer;
 
   @FunctionalInterface
   interface Work {
@@ -37,7 +40,7 @@ public final class IntegrationTest {
 
   private static Object scalar(String sql, Object... args) throws Exception {
     try (Connection c = Database.open();
-        PreparedStatement ps = c.prepareStatement(sql)) {
+        PreparedStatement ps = Database.prepare(c, sql)) {
       for (int i = 0; i < args.length; i++) ps.setObject(i + 1, args[i]);
       try (ResultSet rs = ps.executeQuery()) {
         rs.next();
@@ -48,7 +51,7 @@ public final class IntegrationTest {
 
   private static void execute(String sql, Object... args) throws Exception {
     try (Connection c = Database.open();
-        PreparedStatement ps = c.prepareStatement(sql)) {
+        PreparedStatement ps = Database.prepare(c, sql)) {
       for (int i = 0; i < args.length; i++) ps.setObject(i + 1, args[i]);
       ps.executeUpdate();
     }
@@ -70,8 +73,8 @@ public final class IntegrationTest {
   public static void main(String[] args) throws Exception {
     try {
       admin = CinemaService.login("admin", "Cinema@2026".toCharArray());
-      cashier = CinemaService.login("cashier", "Cinema@2026".toCharArray());
-      check(admin.user().isAdmin() && !cashier.user().isAdmin(), "role login");
+      buyer = CinemaService.login("viewer", "Cinema@2026".toCharArray());
+      check(admin.user().isAdmin() && !buyer.user().isAdmin(), "role login");
       rejects("wrong password", () -> CinemaService.login("admin", "wrong".toCharArray()));
       rejects(
           "parameterized login injection",
@@ -80,11 +83,11 @@ public final class IntegrationTest {
           Passwords.verify(
               "long-test-pass".toCharArray(), Passwords.hash("long-test-pass".toCharArray())),
           "PBKDF2 roundtrip");
-      rejects("cashier cannot create movies", () -> cashier.saveMovie(null, tag, 90, true));
-      rejects("cashier cannot read audit logs", () -> cashier.table("logs"));
-      admin.saveMovie(null, tag, 90, true);
+      rejects("buyer cannot create movies", () -> buyer.saveMovie(null, tag, 90));
+      rejects("buyer cannot read audit logs", () -> buyer.table("logs"));
+      admin.saveMovie(null, tag, 90);
       movieId = number(scalar("SELECT Id FROM dbo.Movies WHERE Title=?", tag));
-      admin.saveMovie(movieId, tag, 100, true);
+      admin.saveMovie(movieId, tag, 100);
       check(
           number(scalar("SELECT DurationMinutes FROM dbo.Movies WHERE Id=?", movieId)) == 100,
           "movie edit");
@@ -98,6 +101,15 @@ public final class IntegrationTest {
           seat4 = number(seats.get(3).get("id"));
       int disabled = number(seats.get(5).get("id"));
       admin.setSeatActive(disabled, false);
+      check(
+          admin.table("halls").stream()
+              .anyMatch(r -> number(r.get("id")) == hallId && number(r.get("totalSeats")) == 6),
+          "disabled seats still count toward the physical seat total");
+      check(
+          admin.table("movies").stream()
+              .filter(r -> number(r.get("id")) == movieId)
+              .anyMatch(r -> !r.containsKey("active")),
+          "no movie activation flag");
       LocalDateTime tomorrow =
           ((Timestamp)
                   scalar("SELECT DATEADD(day,2,CAST(CAST(SYSDATETIME() AS date) AS datetime2))"))
@@ -110,21 +122,18 @@ public final class IntegrationTest {
       rejects("layout frozen after scheduling", () -> admin.saveHall(hallId, tag, 3, 3));
       rejects("seat capacity frozen after scheduling", () -> admin.setSeatActive(disabled, true));
       rejects(
-          "cashier schedule procedure role",
-          () -> execute("EXEC dbo.usp_DeleteShow ?,?", cashier.user().id(), show2));
-      rejects("disabled seat", () -> cashier.sell(show1, List.of(disabled)));
+          "buyer schedule procedure role",
+          () -> execute("EXEC dbo.usp_DeleteShow ?,?", buyer.user().id(), show2));
+      rejects("disabled seat", () -> buyer.sell(show1, List.of(disabled)));
       int foreign = number(scalar("SELECT TOP(1) Id FROM dbo.Seats WHERE HallId<>?", hallId));
-      rejects("seat from other hall", () -> cashier.sell(show1, List.of(foreign)));
-      rejects("empty seat list", () -> cashier.sell(show1, List.of()));
-      rejects("duplicate seat list", () -> cashier.sell(show1, List.of(seat1, seat1)));
+      rejects("seat from other hall", () -> buyer.sell(show1, List.of(foreign)));
+      rejects("empty seat list", () -> buyer.sell(show1, List.of()));
+      rejects("duplicate seat list", () -> buyer.sell(show1, List.of(seat1, seat1)));
       rejects(
           "SQL duplicate seat list",
           () ->
               execute(
-                  "EXEC dbo.usp_SellTickets ?,?,?",
-                  cashier.user().id(),
-                  show1,
-                  seat1 + "," + seat1));
+                  "EXEC dbo.usp_SellTickets ?,?,?", buyer.user().id(), show1, seat1 + "," + seat1));
       // Two independent JDBC connections contend for one seat using the same start barrier.
       CountDownLatch start = new CountDownLatch(1);
       ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -134,9 +143,9 @@ public final class IntegrationTest {
             pool.submit(() -> {
               start.await();
               try {
-                return cashier.sell(show1, List.of(seat1));
+                return buyer.sell(show1, List.of(seat1));
               } catch (SQLException e) {
-                if (e.getErrorCode() != 51027) throw e;
+                if (Database.errorCode(e) != 51027) throw e;
                 return -1L;
               }
             }));
@@ -163,7 +172,7 @@ public final class IntegrationTest {
                       seat1))
               == 1,
           "unique active seat invariant");
-      rejects("multi-seat failure is atomic", () -> cashier.sell(show1, List.of(seat1, seat2)));
+      rejects("multi-seat failure is atomic", () -> buyer.sell(show1, List.of(seat1, seat2)));
       check(
           number(
                   scalar(
@@ -176,20 +185,20 @@ public final class IntegrationTest {
               admin.saveShow(
                   show1, movieId, hallId, tomorrow.withHour(10), new BigDecimal("50"), 15));
       rejects("sold show cannot be deleted", () -> admin.deleteShow(show1));
-      cashier.refund(winningOrder);
+      buyer.refund(winningOrder);
       long oldOrder = winningOrder;
-      rejects("repeat refund rejected", () -> cashier.refund(oldOrder));
+      rejects("repeat refund rejected", () -> buyer.refund(oldOrder));
       check(
           number(scalar("SELECT COUNT(*) FROM dbo.Tickets WHERE OrderId=? AND Active=1", oldOrder))
               == 0,
           "refund frees every seat");
-      long resale = cashier.sell(show1, List.of(seat1, seat2));
+      long resale = buyer.sell(show1, List.of(seat1, seat2));
       check(
           new BigDecimal(scalar("SELECT TotalAmount FROM dbo.Orders WHERE Id=?", resale).toString())
                   .compareTo(new BigDecimal("80"))
               == 0,
           "multi-seat total exact");
-      long other = cashier.sell(show2, List.of(seat1));
+      long other = buyer.sell(show2, List.of(seat1));
       check(other > 0, "same physical seat can sell in another show");
       List<Map<String, Object>> stats =
           admin.table("stats", tomorrow.toLocalDate(), tomorrow.toLocalDate());
@@ -228,20 +237,20 @@ public final class IntegrationTest {
               + " StartTime=DATEADD(minute,-5,SYSDATETIME()),EndTime=DATEADD(minute,95,SYSDATETIME())"
               + " WHERE Id=?",
           show2);
-      rejects("no sales after start", () -> cashier.sell(show2, List.of(seat3)));
-      rejects("no refunds after start", () -> cashier.refund(other));
+      rejects("no sales after start", () -> buyer.sell(show2, List.of(seat3)));
+      rejects("no refunds after start", () -> buyer.refund(other));
       // Simultaneous refunds: exactly one must succeed, with one transition log.
-      long refundOrder = cashier.sell(show1, List.of(seat3, seat4));
+      long refundOrder = buyer.sell(show1, List.of(seat3, seat4));
       ExecutorService refunds = Executors.newFixedThreadPool(2);
       CountDownLatch refundGate = new CountDownLatch(1);
       Callable<Boolean> refundCall =
           () -> {
             refundGate.await();
             try {
-              cashier.refund(refundOrder);
+              buyer.refund(refundOrder);
               return true;
             } catch (SQLException e) {
-              if (e.getErrorCode() != 51029) throw e;
+              if (Database.errorCode(e) != 51029) throw e;
               return false;
             }
           };
@@ -272,7 +281,7 @@ public final class IntegrationTest {
         try {
           System.clearProperty("cinema.config");
           CinemaService appAdmin = CinemaService.login("admin", "Cinema@2026".toCharArray());
-          CinemaService appCashier = CinemaService.login("cashier", "Cinema@2026".toCharArray());
+          CinemaService appBuyer = CinemaService.login("viewer", "Cinema@2026".toCharArray());
           rejects(
               "app SQL account cannot update orders directly",
               () -> execute("UPDATE dbo.Orders SET TotalAmount=1 WHERE 1=0"));
@@ -282,9 +291,9 @@ public final class IntegrationTest {
           appAdmin.saveShow(null, movieId, hallId, tomorrow.withHour(20), new BigDecimal("40"), 15);
           int appShow = number(scalar("SELECT MAX(Id) FROM dbo.Shows WHERE HallId=?", hallId));
           check(appShow > 0, "restricted SQL account can schedule via procedure");
-          long appOrder = appCashier.sell(appShow, List.of(seat1, seat2));
+          long appOrder = appBuyer.sell(appShow, List.of(seat1, seat2));
           check(appOrder > 0, "restricted SQL account can sell via procedure");
-          appCashier.refund(appOrder);
+          appBuyer.refund(appOrder);
           check(
               number(
                       scalar(
@@ -300,7 +309,7 @@ public final class IntegrationTest {
           else System.setProperty("cinema.config", testConfig);
         }
       }
-      System.out.println("RESULT: " + passed + " checks passed against SQL Server.");
+      System.out.println("RESULT: " + passed + " checks passed.");
     } finally {
       cleanup();
     }
@@ -311,17 +320,17 @@ public final class IntegrationTest {
       try (Connection c = Database.open()) {
         c.setAutoCommit(false);
         String[] commands = {
-          "DELETE l FROM dbo.OrderLogs l JOIN dbo.Orders o ON o.Id=l.OrderId JOIN dbo.Shows s ON"
-              + " s.Id=o.ShowId WHERE s.HallId=?",
-          "DELETE t FROM dbo.Tickets t WHERE t.HallId=?",
-          "DELETE o FROM dbo.Orders o JOIN dbo.Shows s ON s.Id=o.ShowId WHERE s.HallId=?",
+          "DELETE FROM dbo.OrderLogs WHERE OrderId IN (SELECT o.Id FROM dbo.Orders o JOIN dbo.Shows"
+              + " s ON s.Id=o.ShowId WHERE s.HallId=?)",
+          "DELETE FROM dbo.Tickets WHERE HallId=?",
+          "DELETE FROM dbo.Orders WHERE ShowId IN (SELECT Id FROM dbo.Shows WHERE HallId=?)",
           "DELETE FROM dbo.Shows WHERE HallId=?",
           "DELETE FROM dbo.Seats WHERE HallId=?",
           "DELETE FROM dbo.Halls WHERE Id=?"
         };
         try {
           for (String sql : commands)
-            try (PreparedStatement ps = c.prepareStatement(sql)) {
+            try (PreparedStatement ps = Database.prepare(c, sql)) {
               ps.setInt(1, hallId);
               ps.executeUpdate();
             }
