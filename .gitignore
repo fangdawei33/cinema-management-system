@@ -17,3 +17,16 @@ config/application.properties
 /电影院排片与售票管理系统/
 /电影院排片与售票管理系统.zip
 /选题与任务书聊天记录.txt
+/课设验收/
+/docs/
+/backups/
+*.doc
+*.docx
+*.drawio
+*.drawio.bkp
+*.zip
+*.dump
+/src/main/resources/posters/CREDITS.md
+/src/main/resources/posters/city.jpg
+/src/main/resources/posters/stars.jpg
+/src/main/resources/posters/summer.jpg

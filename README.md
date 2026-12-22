@@ -1,85 +1,70 @@
 # 电影院排片与售票管理系统
 
-数据库原理课程设计，采用 Java Swing、JDBC 和 SQL Server。系统支持普通用户注册、自主购票与个人订单，以及管理员、售票员使用的基础资料维护、排片、售退票、经营统计和状态日志。付款为模拟确认。本次扩展只修改系统与开发说明，课程设计任务书保持原样。
+光影影院是一款面向单家影院的 Windows 桌面应用，使用 Java Swing、JDBC 和金仓 KingbaseES V9（SQL Server 兼容模式）。用户在线选座，管理员维护排片和处理订单。支付采用模拟确认。
 
-## 项目范围
+| 身份 | 主要功能 |
+| --- | --- |
+| 用户 | 注册登录、按片名搜索、查询场次、选座购票、查看电子票、开场前整单退票 |
+| 管理员 | 管理影片、影厅、座位、排片和用户，查询全部订单、代办退票、查看票房统计和订单日志 |
 
-采用 Java 前台与 SQL Server 数据库，面向单影院业务，付款采用模拟方式。
+管理员没有购票入口。用户只能查看和退还自己的订单。
 
-- 影片、影厅、座位和场次管理，排片冲突检查。
-- 座位图展示、选座售票，防止同一场次座位重复售出。
-- 开场前退票、座位释放及订单查询，保证事务一致性。
-- 售票量、净票房、上座率统计和影片票房排行。
-- 普通用户注册登录、自主选座购票、查看自己的订单和开场前退票。
-- 普通用户、售票员、管理员三种角色，以及数据完整性约束、存储过程和触发器。
+## 首次运行
 
-## 在当前电脑运行
+在 Windows 上安装 JDK 17 或更高版本，确保能运行 `javac`，或设置 `JAVA_HOME`。以下命令都在项目根目录的 PowerShell 中执行。
 
-双击 **启动系统.cmd**。数据库为 `CinemaCourseDB`，连接配置保存在已被 Git 忽略的 `config/application.properties`。
-
-| 应用账号 | 初始密码 | 权限 |
-| --- | --- | --- |
-| admin | Cinema@2026 | 管理员：全部业务及基础资料、排片和日志 |
-| cashier | Cinema@2026 | 售票员：售退票、订单和统计 |
-
-以上是演示应用账号，不是 SQL Server 登录账号。侧栏可修改密码；修改后需相应调整自动测试的登录数据。演示数据含 3 部虚构影片、2 个影厅、128 个座位及初始化次日的 6 个场次。场次过期后管理员可新增未来场次，不应重新初始化数据库。
-
-普通用户在登录页选择注册入口，自行填写账号、显示名称、密码及确认密码。账号为 3–30 位英文字母、数字或下划线，显示名称 1–50 字，密码 10–128 位。注册只能创建 `CUSTOMER` 角色，不能自行选择管理员或售票员身份。注册成功后进入购票界面；同一个程序会根据登录角色显示相应功能。
-
-普通用户可以浏览影片和未来场次、选座模拟付款、查看“我的订单”、整单退还自己的未开场订单和修改密码。普通用户不提供影院经营统计、基础资料维护和日志入口，也不能通过业务服务读取这些受限内容。
-
-## 构建与部署
-
-需要 JDK 17+、SQL Server 2017+、Windows PowerShell 和 sqlcmd。本机使用 JDK 25 与 SQL Server 2025。
+1. 启动金仓 KingbaseES V9 实例，确认使用 **SQL Server 兼容模式**、UTF-8 和端口 `54321`。在 KStudio 中创建空数据库 `cinema_db`。
+2. 确认实例中尚无 `cinema_app` 角色，项目中尚无 `config/application.properties`。将下面的安装路径换成实际的金仓安装目录，按提示在本机输入金仓 `system` 密码。
 
 ```powershell
-# 第一次下载微软 JDBC 依赖、复制本地配置模板、编译
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Setup.ps1
-# 有创建数据库权限的 Windows 账号执行，已有数据库时拒绝覆盖
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Init-Database.ps1
-# 根据本机环境编辑 config/application.properties 后运行
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Run.ps1
-# 修改源码后重新编译
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Setup-Kingbase.ps1 -HomeDir 'D:\Kingbase\ES\V9'
+```
+
+3. 初始化成功后，双击 **启动系统.cmd**。以后启动只需保证数据库实例正在运行。
+
+[初始化脚本](scripts/Setup-Kingbase.ps1) 会从金仓安装目录的 `Interface/jdbc/` 复制 `kingbase8-9.0.0.jar`，构建应用，执行 [金仓 SQL 脚本](database/kingbase/)，并自动生成本地连接配置。首次构建会下载 FlatLaf 3.6.1。离线构建可预先将 `flatlaf-3.6.1.jar` 放入 `lib/`。
+
+**已有数据库时跳过初始化。** 保留原有配置。换电脑连接已有库时，将金仓驱动放入 `lib/`，将 [配置示例](config/application.example.properties) 复制为 `config/application.properties`，填写实际地址和应用账号的密码。请勿将本地配置提交到仓库。
+
+## 试一次购票和退票
+
+新库包含 3 部影片、2 个影厅和 6 场排片。首批场次安排在初始化次日，当天可从「即将上映」进入。两个演示账号的初始密码均为 `Cinema@2026`，仅用于本地演示。
+
+1. 用 `viewer` 登录，打开影片，选择场次和两个座位，确认模拟付款。在「我的订单」查看电子票。
+2. 再次打开同一场次，刚才的两个座位应显示为已售。回到「我的订单」办理整单退票，再次查看时两个座位应恢复可选。
+3. 用 `admin` 登录，在「订单管理」按**下单日期**查询这笔订单，在「订单日志」查看状态变化。在「票房统计」按**放映日期**查询，已退票不计入净票房。
+
+可选的扩展片单包含 12 部影片和 4 个影厅。仅在本地演示库运行以下命令。扩展场次全部结束后可将 `install` 换成 `extend` 续排，也可以由管理员手动排片。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/DemoCatalog.ps1 -Mode install
+```
+
+## 数据库规则与检查
+
+- 同一影厅的排片须预留清场时间。已有订单的场次不能修改或删除。
+- 选座时不锁座。提交订单时，数据库检查场次、座位和票价，通过事务及唯一索引防止同场同座重复售出。
+- 开场前可以整单退票。退票后保留订单和操作记录，座位可再次出售。
+- 票房统计按放映日期汇总。净票房仅计有效票，上座率为有效票数除以所选场次的可售座位总数。
+
+双击 **数据库验收.cmd** 可在本机演示库执行 18 项数据库检查，测试数据会回滚。也可以在 KStudio 分段执行 [8 组只读查询](database/kingbase/attendance_checks.sql)。部分查询依赖扩展片单或实际购退票记录。
+
+修改源码后运行以下命令重新构建并启动。
+
+```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Run.ps1
 ```
 
-已有首版数据库升级普通用户功能时，运行 `scripts/Upgrade-Customer.ps1`。该脚本先执行 `database/004_customer_role.sql` 扩展角色约束，再更新 `002_procedures.sql` 中的注册和退票过程，保留现有账号、影片、场次和订单，不重新初始化数据库。新部署使用更新后的初始化脚本。
+完整集成测试见 [Test.ps1](scripts/Test.ps1)。运行前需为独立测试库准备 `.tools/test.properties`，使用具备清理测试数据和调整测试场次时间权限的测试账号。应用配置和测试配置应指向同一测试库。
 
-脚本优先使用 `JAVA_HOME`，本机也识别 `D:\java_develop\jdk`。提供 `pom.xml` 便于 IDE 导入，PowerShell 构建不依赖 Maven 安装。微软驱动来自 Maven Central；其他电脑的连接配置可参考[微软 JDBC 文档](https://learn.microsoft.com/en-us/sql/connect/jdbc/setting-the-connection-properties)。
+## 代码目录
 
-当前电脑 SQL Server 仅监听 `127.0.0.1:1433`，已按用户授权启用 Windows＋SQL 混合登录；未启用 sa 或外部监听。应用数据库账号 `cinema_app_local` 仅映射课设数据库，具有读取、存储过程执行和密码列更新权限，没有服务器角色。测试账号 `cinema_test_local` 仅在该库具有所有者权限，用于建立、验证及清理测试数据。随机 SQL 密码只保存在本地忽略文件中，不应提交到 GitHub。
+| 路径 | 内容 |
+| --- | --- |
+| [界面](src/main/java/cn/edu/cinema/ui/) | 影片浏览、选座、订单、后台管理和票房图表 |
+| [业务服务](src/main/java/cn/edu/cinema/service/) | 登录、权限检查、数据库连接和业务查询 |
+| [金仓数据库](database/kingbase/) | 表、索引、触发器、存储过程、演示数据、权限和视图 |
+| [测试](src/test/java/cn/edu/cinema/) | 数据库检查、集成测试和界面测试 |
 
-`Enable-LocalSql.ps1` 与 `Configure-LocalSqlLogin.ps1` 是本机环境配置脚本，绑定默认实例 `MSSQL17.MSSQLSERVER`，涉及服务重启，其他电脑不要直接运行。日常构建与启动不修改这些系统设置。
-
-## 关键规则
-
-- 影厅布局为 1–20 排、每排 1–30 座；首次排片前可以停用座位，已有场次后冻结容量，保证历史统计一致。
-- 排片包含影片时长和散场间隔，时间占用不能重叠，区间恰好相接允许排片。
-- 每笔订单 1–50 个不同座位，场次锁、事务及有效票唯一索引共同防止重复售座。界面选座尚不占座，提交时以数据库结果为准。
-- 开场前允许整单退票并释放全部座位；禁止重复退票及开场后售退票。普通用户只能查询和退还自己创建的订单；管理员与售票员保留全影院订单处理权限。
-- 自主购票时，`Orders.UserId` 由已登录身份确定，不能由页面指定其他购票人。个人订单查询按该编号筛选，退票存储过程再次检查普通用户的订单归属。
-- 已有任何历史订单的场次不能修改或删除；更改影片片长不会追溯改变已排片场次的结束时间。
-- 订单按创建日期查询，统计按开场日期查询，起止日期均含当天。累计售票含已退票；净票房仅计有效票；上座率按有效票数除以所选场次可售座位总数计算。
-
-## 验证与资料
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Test.ps1
-```
-
-自动测试使用真实 SQL Server，建立带随机 `IT-` 前缀的测试影片、影厅及相关业务记录，并在结束后清理。覆盖登录、角色限制、排片边界、并发售票、并发退票、回滚、统计和日志。本机测试凭据存放在 `.tools/test.properties`；其他机器需要单独配置课设测试数据库访问权限，不要连接生产库运行。
-
-- [设计说明](docs/设计说明.md)：规则、分工建议、ER 图、数据字典、分层数据流图草稿。
-- [验收清单](docs/验收清单.md)：手工验收步骤与真实测试记录模板。
-- [首版验证记录](docs/首版验证记录.md)：本次实际运行的测试结果与已知限制。
-- [普通用户功能验证记录](docs/普通用户功能验证记录.md)：用户注册、订单隔离及权限回归，原有 47 项与新增 39 项检查均通过，共 86 项；另已走通注册弹窗与自动登录。
-- [仓库原任务书](https://github.com/fangdawei33/cinema-management-system/blob/main/电影院排片与售票管理系统-课程设计任务书.docx)：保留原选题文件；本地填报材料另行保存，不随系统源码上传。
-- `database/`：建表、约束、索引、触发器、事务存储过程及演示数据。
-- `src/main/java/cn/edu/cinema/ui/`：Swing 界面；`service/`：JDBC、密码校验和业务服务。
-- `src/test/java/`：真实数据库集成测试与 Swing 界面检查。
-
-这是可信本机环境中的课程演示系统，普通用户功能同样运行在本地桌面程序中。应用账号与数据库账号不同，持有数据库凭据的人可以绕过界面直接查询或调用过程，不能把该机制当作公网安全边界。当前不包含真实支付、会员优惠、部分退票、票据打印、互联网部署或个人结课报告。正式验收前还需三位同学实际操作、复核，并编写各自实际负责部分的报告。自动检查范围和人工待验内容见上述验证记录与验收清单。
-
-GitHub 仓库保存源码、数据库脚本和开发说明。`lib/`、`build/`、`.tools/`、本地数据库配置、数据库备份及 `.taskbook/` 排版文件均已忽略；老师材料、填报资料、聊天截图与压缩包仅保存在本地。
-
-提交前可运行 `scripts/Backup-Database.ps1`，在 `backups/` 生成带时间戳的 SQL Server 备份并执行校验，不覆盖旧备份。SQL Server 服务账号需要有权写入该目录。该文件包含当前账号哈希和业务数据，不适合公开上传。恢复到其他机器时还需重新建立本机 SQL 登录和数据库用户映射。
+旧版 SQL Server 脚本保留在 `database/` 根目录，`scripts/Setup.ps1` 仅供旧版使用。金仓部署使用 `scripts/Setup-Kingbase.ps1`。旧版金仓库升级前请先备份，再用 `java -cp "lib/*" scripts/UpgradeKingbase.java --check` 试运行，确认无误后去掉 `--check` 执行迁移。
